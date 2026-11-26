@@ -43,6 +43,7 @@ app.config["MAX_FREE_SCANS_PER_MONTH"] = 1
 # ── Beta / billing flag (config.yaml + env override; see utils/billing_flag.py) ─
 from utils import billing_flag as _bf
 app.config["BILLING_ENABLED"]           = _bf.billing_enabled()
+app.config["TWILIO_ENABLED"]            = _bf.twilio_enabled()
 app.config["BETA_DAILY_SCAN_LIMIT"]     = _bf.beta_daily_scan_limit()
 app.config["BETA_DAILY_AI_QUERY_LIMIT"] = _bf.beta_daily_ai_query_limit()
 app.config["ADMIN_EMAILS"]              = _bf.admin_emails()

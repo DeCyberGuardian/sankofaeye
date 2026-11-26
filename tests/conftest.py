@@ -27,6 +27,7 @@ _TMP = tempfile.mkdtemp(prefix="sankofaeye-tests-")
 os.environ.update({
     "DATABASE_URL": "sqlite:///" + os.path.join(_TMP, "test.db"),
     "BILLING_ENABLED": "false",
+    "TWILIO_ENABLED": "false",
     "ADMIN_EMAILS": "admin@test.local",
     "BETA_INVITE_CODE": "",
     "BETA_DAILY_SCAN_LIMIT": "3",

@@ -185,6 +185,17 @@ def send_email_alert(
         return False
 
 
+# ── Twilio master switch ──────────────────────────────────────────────────────
+
+def _twilio_on() -> bool:
+    """config twilio_enabled / env TWILIO_ENABLED (default off)."""
+    try:
+        from utils.billing_flag import twilio_enabled
+        return twilio_enabled()
+    except ImportError:
+        return False
+
+
 # ── Channel: WhatsApp (Twilio) ─────────────────────────────────────────────────
 
 def send_whatsapp_alert(
@@ -205,6 +216,9 @@ def send_whatsapp_alert(
       TWILIO_AUTH_TOKEN
       TWILIO_WHATSAPP_FROM  (e.g. whatsapp:+14155238886)
     """
+    if not _twilio_on():  # defence in depth: never contact Twilio when off
+        log.info("[AlertEngine] WhatsApp skipped: twilio disabled (beta)")
+        return False
     account_sid  = os.getenv("TWILIO_ACCOUNT_SID")
     auth_token   = os.getenv("TWILIO_AUTH_TOKEN")
     from_whatsapp = os.getenv("TWILIO_WHATSAPP_FROM", "whatsapp:+14155238886")
@@ -255,6 +269,9 @@ def send_sms_alert(
       TWILIO_AUTH_TOKEN
       TWILIO_FROM_PHONE   (your Twilio number e.g. +14155238886)
     """
+    if not _twilio_on():  # defence in depth: never contact Twilio when off
+        log.info("[AlertEngine] SMS skipped: twilio disabled (beta)")
+        return False
     account_sid = os.getenv("TWILIO_ACCOUNT_SID")
     auth_token  = os.getenv("TWILIO_AUTH_TOKEN")
     from_phone  = os.getenv("TWILIO_FROM_PHONE")
@@ -410,6 +427,12 @@ def dispatch_alert(
 
     if channels is None:
         channels = ["email", "whatsapp", "sms", "webhook"]
+
+    # Twilio master switch: WhatsApp/SMS are skipped for everyone (admins too).
+    if not _twilio_on():
+        if phone and any(ch in channels for ch in ("whatsapp", "sms")):
+            log.info(f"[AlertEngine] {alert_type} / {domain} — WhatsApp/SMS skipped: twilio disabled (beta)")
+        channels = [ch for ch in channels if ch not in ("whatsapp", "sms")]
 
     results = {}
 

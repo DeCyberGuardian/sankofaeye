@@ -5,6 +5,7 @@ Read by the web app, the scheduler and the alert engine so they can never
 disagree. Values come from config.yaml with optional env overrides:
 
     billing_enabled            env BILLING_ENABLED   (true/false/1/0/yes/no)
+    twilio_enabled             env TWILIO_ENABLED    (WhatsApp/SMS master switch)
     beta_daily_scan_limit      env BETA_DAILY_SCAN_LIMIT
     beta_daily_ai_query_limit  env BETA_DAILY_AI_QUERY_LIMIT
     admin emails               env ADMIN_EMAILS only (comma-separated; unset = no admins)
@@ -60,6 +61,14 @@ def billing_enabled() -> bool:
     if env is not None:
         return env
     return bool(_yaml().get("billing_enabled", False))
+
+
+def twilio_enabled() -> bool:
+    """Master switch for WhatsApp/SMS (Twilio). Default off; env TWILIO_ENABLED overrides."""
+    env = _env_bool("TWILIO_ENABLED")
+    if env is not None:
+        return env
+    return bool(_yaml().get("twilio_enabled", False))
 
 
 def beta_daily_scan_limit() -> int:

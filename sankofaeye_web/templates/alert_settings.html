@@ -31,6 +31,7 @@
         </div>
       </div>
 
+      {% if config.TWILIO_ENABLED %}
       <div class="form-group">
         <label>Alert Phone (E.164 format)</label>
         <input type="text" name="alert_phone"
@@ -40,6 +41,7 @@
           Ghana format: +233 followed by your number. Used for WhatsApp and SMS alerts.
         </div>
       </div>
+      {% endif %}
 
       <div class="form-group">
         <label>Active Channels</label>
@@ -50,7 +52,7 @@
             ('whatsapp', '💬', 'WhatsApp'),
             ('sms',      '📱', 'SMS'),
             ('webhook',  '🔗', 'Webhook'),
-          ] %}
+          ] if config.TWILIO_ENABLED or ch not in ('whatsapp', 'sms') %}
           <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;
                         padding:10px 16px;border:1px solid var(--border);border-radius:6px;
                         font-size:13px;white-space:nowrap;user-select:none;

@@ -91,7 +91,8 @@ suppliers:
 # billing_enabled: false hides all payment/subscription features for the beta.
 # Flip to true (or set env BILLING_ENABLED=true) and restart to restore billing.
 billing_enabled: false
-beta_daily_scan_limit: 3          # scans per account per UTC day (queued/running/complete count; failed don't)
+twilio_enabled: false             # WhatsApp/SMS (Twilio) master switch — off = never contacted, for everyone; env TWILIO_ENABLED overrides
+beta_daily_scan_limit: 3         # scans per account per UTC day (queued/running/complete count; failed don't)
 beta_daily_ai_query_limit: 5      # Aegis-INT AI queries per account per UTC day
 # Admin accounts (never capped) come ONLY from env ADMIN_EMAILS (comma-separated).
 # Unset = no admins (a warning is logged at startup).

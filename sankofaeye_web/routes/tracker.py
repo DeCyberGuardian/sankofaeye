@@ -83,8 +83,16 @@ def alert_settings():
     if request.method == "POST":
         user = User.query.get(current_user.id)
         user.alert_email    = request.form.get("alert_email", "").strip()
-        user.alert_phone    = request.form.get("alert_phone", "").strip()
-        user.alert_channels = ",".join(request.form.getlist("channels"))
+        if current_app.config["TWILIO_ENABLED"]:
+            user.alert_phone    = request.form.get("alert_phone", "").strip()
+            user.alert_channels = ",".join(request.form.getlist("channels"))
+        else:
+            # WhatsApp/SMS fields are hidden: keep whatever was stored before
+            # (phone + whatsapp/sms channel choices) untouched.
+            twilio_chs = ("whatsapp", "sms")
+            kept = [c for c in (user.alert_channels or "").split(",") if c in twilio_chs]
+            chosen = [c for c in request.form.getlist("channels") if c not in twilio_chs]
+            user.alert_channels = ",".join(chosen + kept)
         user.alert_webhook  = request.form.get("webhook_url", "").strip()
         db.session.commit()
         flash("Alert settings saved.", "success")
