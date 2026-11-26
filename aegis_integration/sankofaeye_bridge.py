@@ -5,16 +5,16 @@ sankofaeye_bridge.py — SankofaEye → Aegis-INT Intelligence Bridge
 Converts SankofaEye passive recon JSON findings into Aegis-INT
 pipeline events and submits them for DRIB production.
 
-Usage:
-    python scripts/sankofaeye_bridge.py \
-        --json reports/SankofaEye_domain_20260529.json \
-        --aegis-url http://172.20.10.10 \
-        --token aegis-dev-key-001
+Usage (AEGIS_INT_URL and AEGIS_INT_TOKEN are read from the environment only):
+    AEGIS_INT_URL=http://<aegis-host> AEGIS_INT_TOKEN=<your-token> \
+    python aegis_integration/sankofaeye_bridge.py \
+        --json reports/SankofaEye_domain_20260529.json
 
 Author: DeCyberGuardian | AfriWealth Cyber Intelligence
 """
 import argparse
 import json
+import os
 import sys
 import urllib.request
 import urllib.error
@@ -244,8 +244,6 @@ def main():
         description="SankofaEye → Aegis-INT Intelligence Bridge"
     )
     parser.add_argument("--json",      required=True, help="Path to SankofaEye JSON findings file")
-    parser.add_argument("--aegis-url", default="http://172.20.10.10", help="Aegis-INT base URL")
-    parser.add_argument("--token",     default="aegis-dev-key-001",   help="Aegis-INT API token")
     parser.add_argument("--dry-run",   action="store_true", help="Print events without submitting")
     args = parser.parse_args()
 
@@ -280,17 +278,23 @@ def main():
         print("\n⚠️  No events generated — check findings structure")
         sys.exit(0)
 
-    # Submit to Aegis-INT
-    print(f"\n[3/3] Submitting to Aegis-INT at {args.aegis_url}...")
-    result = submit_to_aegis(events, args.aegis_url, args.token)
+    # Submit to Aegis-INT (env-only settings; skip cleanly when unset)
+    aegis_url = os.environ.get("AEGIS_INT_URL", "").rstrip("/")
+    token     = os.environ.get("AEGIS_INT_TOKEN", "")
+    missing   = [n for n, v in (("AEGIS_INT_URL", aegis_url), ("AEGIS_INT_TOKEN", token)) if not v]
+    if missing:
+        print(f"\n[3/3] Aegis-INT submit skipped — {' and '.join(missing)} not set")
+        return
+    print(f"\n[3/3] Submitting to Aegis-INT at {aegis_url}...")
+    result = submit_to_aegis(events, aegis_url, token)
 
     print("\n" + "=" * 60)
     print("  ✅ Pipeline run queued")
     print(f"  object_id:  {result.get('object_id','?')}")
     print(f"  status:     {result.get('status','?')}")
     print(f"  events:     {result.get('event_count','?')}")
-    print(f"\n  Poll:  GET {args.aegis_url}/api/pipeline/status/{result.get('object_id','?')}")
-    print(f"  Watch: http://172.20.10.10 (Live DRIB Feed)")
+    print(f"\n  Poll:  GET {aegis_url}/api/pipeline/status/{result.get('object_id','?')}")
+    print(f"  Watch: {aegis_url} (Live DRIB Feed)")
     print("=" * 60)
 
 

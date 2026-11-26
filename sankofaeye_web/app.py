@@ -255,18 +255,16 @@ app.config["SCAN_AUDIT_MODEL"]     = ScanAudit
 app.config["BLOCKED_DOMAIN_MODEL"] = BlockedDomain
 
 # Create any missing tables (e.g. ai_query_log) — existing tables are untouched.
+# No user is ever created here: accounts come from scripts/create_admin.py.
 with app.app_context():
     db.create_all()
+    try:
+        if User.query.first() is None:
+            print("[setup] No users yet — create an admin with: "
+                  "python scripts/create_admin.py <email>", file=sys.stderr)
+    except Exception:
+        pass  # tables not created yet (e.g. a maintenance script suppressed create_all)
 
 
 if __name__ == "__main__":
-    with app.app_context():
-        db.create_all()
-        # Create a default admin user if no users exist
-        if not User.query.first():
-            admin = User(email="stephen@afriwealthintel.com", plan="professional")
-            admin.set_password("SankofaEye2026!")
-            db.session.add(admin)
-            db.session.commit()
-            print("[setup] Default admin created: stephen@afriwealthintel.com")
     app.run(debug=True, host="0.0.0.0", port=5000)

@@ -3,8 +3,8 @@
 aegis_push.py — Auto-push SankofaEye findings to Aegis-INT
 =============================================================
 Usage (auto — set env vars, runs after scan):
-    AEGIS_INT_URL=http://172.20.10.10 \
-    AEGIS_INT_TOKEN=aegis-dev-key-001 \
+    AEGIS_INT_URL=http://<aegis-host> \
+    AEGIS_INT_TOKEN=<your-token> \
     python sankofaeye.py --domain gcb.com.gh
 
 Usage (manual CLI):
@@ -27,13 +27,19 @@ from pathlib import Path
 
 @dataclass
 class AegisPushConfig:
-    url:     str  = field(default_factory=lambda: os.environ.get("AEGIS_INT_URL", "http://172.20.10.10"))
-    token:   str  = field(default_factory=lambda: os.environ.get("AEGIS_INT_TOKEN", "aegis-dev-key-001"))
-    enabled: bool = field(default_factory=lambda: bool(os.environ.get("AEGIS_INT_URL")))
+    # Env-only: no fallback URL/token. Missing values skip the push cleanly.
+    url:     str  = field(default_factory=lambda: os.environ.get("AEGIS_INT_URL", ""))
+    token:   str  = field(default_factory=lambda: os.environ.get("AEGIS_INT_TOKEN", ""))
+    enabled: bool = True
     timeout: int  = 30
 
     def __post_init__(self):
-        self.url = self.url.rstrip("/")
+        self.url = (self.url or "").rstrip("/")
+
+    def missing(self) -> list:
+        """Names of required env vars that are unset (never their values)."""
+        return [name for name, val in (("AEGIS_INT_URL", self.url),
+                                       ("AEGIS_INT_TOKEN", self.token)) if not val]
 
 
 TECHNIQUE_MAP = {
@@ -271,8 +277,12 @@ def push_to_aegis(
         if not silent:
             print(f"[Aegis-INT] {msg}")
 
+    missing = cfg.missing()
+    if missing:
+        log(f"Push skipped — {' and '.join(missing)} not set")
+        return None
     if not cfg.enabled:
-        log("Push disabled — set AEGIS_INT_URL to enable")
+        log("Push disabled")
         return None
 
     try:
@@ -313,8 +323,6 @@ def _cli():
         description="SankofaEye → Aegis-INT push"
     )
     parser.add_argument("--json",      required=True)
-    parser.add_argument("--aegis-url", default=os.environ.get("AEGIS_INT_URL", "http://172.20.10.10"))
-    parser.add_argument("--token",     default=os.environ.get("AEGIS_INT_TOKEN", "aegis-dev-key-001"))
     parser.add_argument("--dry-run",   action="store_true")
     args = parser.parse_args()
 
@@ -345,13 +353,17 @@ def _cli():
         print("\n[DRY RUN] Not submitted.")
         return
 
-    cfg    = AegisPushConfig(url=args.aegis_url, token=args.token, enabled=True)
+    cfg = AegisPushConfig()  # AEGIS_INT_URL / AEGIS_INT_TOKEN from the environment only
+    missing = cfg.missing()
+    if missing:
+        print(f"[Aegis-INT] Push skipped — {' and '.join(missing)} not set")
+        return
     result = _submit(events, cfg)
     print("\n" + "=" * 60)
     print(f"  ✅ object_id: {result.get('object_id','?')}")
     print(f"  status:      {result.get('status','?')}")
     print(f"  events:      {result.get('event_count','?')}")
-    print(f"  Poll: GET {args.aegis_url}/api/pipeline/status/{result.get('object_id','?')}")
+    print(f"  Poll: GET {cfg.url}/api/pipeline/status/{result.get('object_id','?')}")
     print("=" * 60)
 
 

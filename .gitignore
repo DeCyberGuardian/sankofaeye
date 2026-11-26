@@ -45,3 +45,7 @@ __pycache__/
 
 # OS
 .DS_Store
+
+# Backups, exports, local databases
+*.bak
+*.csv
