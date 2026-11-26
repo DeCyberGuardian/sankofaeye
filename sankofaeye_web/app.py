@@ -40,6 +40,13 @@ app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config["SCAN_OUTPUT_DIR"]         = os.path.join(BASE_DIR, "output")
 app.config["MAX_FREE_SCANS_PER_MONTH"] = 1
 
+# ── Beta / billing flag (config.yaml + env override; see utils/billing_flag.py) ─
+from utils import billing_flag as _bf
+app.config["BILLING_ENABLED"]           = _bf.billing_enabled()
+app.config["BETA_DAILY_SCAN_LIMIT"]     = _bf.beta_daily_scan_limit()
+app.config["BETA_DAILY_AI_QUERY_LIMIT"] = _bf.beta_daily_ai_query_limit()
+app.config["ADMIN_EMAILS"]              = _bf.admin_emails()
+
 db           = SQLAlchemy(app)
 login_manager = LoginManager(app)
 login_manager.login_view = "auth.login"
@@ -52,7 +59,6 @@ JOBS = {}
 from routes.auth    import auth_bp
 from routes.scan    import scan_bp
 from routes.reports import reports_bp
-from routes.billing import billing_bp
 from routes.tracker import tracker_bp
 from routes.intelligence import intelligence_bp
 from routes.api import api_bp
@@ -60,7 +66,11 @@ from routes.api import api_bp
 app.register_blueprint(auth_bp)
 app.register_blueprint(scan_bp)
 app.register_blueprint(reports_bp)
-app.register_blueprint(billing_bp)
+if app.config["BILLING_ENABLED"]:
+    # Billing off → routes.billing is never imported: no payment SDK, no
+    # PAYSTACK_*/STRIPE_* env reads, and every /billing/* URL returns 404.
+    from routes.billing import billing_bp
+    app.register_blueprint(billing_bp)
 app.register_blueprint(tracker_bp)
 app.register_blueprint(intelligence_bp)
 app.register_blueprint(api_bp)
@@ -69,6 +79,9 @@ app.register_blueprint(api_bp)
 @app.context_processor
 def inject_globals():
     import os
+    if not app.config["BILLING_ENABLED"]:
+        return {"stripe_enabled": False, "stripe_pub_key": "",
+                "paystack_enabled": False}
     return {
         "stripe_enabled":   bool(os.getenv("STRIPE_SECRET_KEY")),
         "stripe_pub_key":   os.getenv("STRIPE_PUBLISHABLE_KEY", ""),
@@ -135,6 +148,43 @@ class User(db.Model, UserMixin):
             ScanJob.status == "complete",
         ).count()
 
+    # ── Beta (billing disabled) helpers ───────────────────────
+    @property
+    def is_admin(self):
+        return (self.email or "").strip().lower() in app.config["ADMIN_EMAILS"]
+
+    @property
+    def effective_plan(self):
+        """Plan used for feature gates. Beta: everyone is 'professional'.
+        Per-use paid features (LLM, Twilio) have their own beta gates."""
+        if app.config["BILLING_ENABLED"]:
+            return self.plan
+        return "professional"
+
+    def scans_today(self):
+        """Scans since 00:00 UTC; queued/running/complete count, failed don't."""
+        start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+        return ScanJob.query.filter(
+            ScanJob.user_id == self.id,
+            ScanJob.created_at >= start,
+            ScanJob.status != "failed",
+        ).count()
+
+    @property
+    def daily_scan_limit(self):
+        return -1 if self.is_admin else app.config["BETA_DAILY_SCAN_LIMIT"]
+
+    def ai_queries_today(self):
+        start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+        return AiQueryLog.query.filter(
+            AiQueryLog.user_id == self.id,
+            AiQueryLog.created_at >= start,
+        ).count()
+
+    @property
+    def daily_ai_query_limit(self):
+        return -1 if self.is_admin else app.config["BETA_DAILY_AI_QUERY_LIMIT"]
+
 
 class ScanJob(db.Model):
     __tablename__ = "scan_jobs"
@@ -152,6 +202,15 @@ class ScanJob(db.Model):
     completed_at= db.Column(db.DateTime, nullable=True)
 
 
+class AiQueryLog(db.Model):
+    """One row per answered Aegis-INT AI query (beta daily cap)."""
+    __tablename__ = "ai_query_log"
+    id         = db.Column(db.Integer, primary_key=True)
+    user_id    = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    job_id     = db.Column(db.String(36), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
+
+
 @login_manager.user_loader
 def load_user(user_id):
     return User.query.get(int(user_id))
@@ -162,6 +221,11 @@ app.config["JOBS"] = JOBS
 app.config["DB"]   = db
 app.config["USER_MODEL"]     = User
 app.config["SCAN_JOB_MODEL"] = ScanJob
+app.config["AI_QUERY_MODEL"] = AiQueryLog
+
+# Create any missing tables (e.g. ai_query_log) — existing tables are untouched.
+with app.app_context():
+    db.create_all()
 
 
 if __name__ == "__main__":

@@ -80,9 +80,16 @@ def _run_scan_worker(app, job_id: str, domain: str, user_id: int, output_dir: st
 
             # Monkey-patch logger to feed progress back
             # The scan itself logs progress — we do rough % mapping
+            # Tag this thread's scan with its owner so the alert engine can
+            # suppress alerts for non-admin accounts while billing is off.
+            from utils.billing_flag import scan_owner
+            _owner = db.session.get(app.config["USER_MODEL"], user_id)
+            _owner_email = _owner.email if _owner else ""
+
             def _scan_with_progress():
                 _progress(10, "Enumerating subdomains...")
-                result = run_scan(domain, config, output_dir, sector=sector)
+                with scan_owner(_owner_email):
+                    result = run_scan(domain, config, output_dir, sector=sector)
                 return result
 
             pdf_path = _scan_with_progress()
@@ -153,8 +160,12 @@ def dashboard():
                .order_by(ScanJob.created_at.desc())
                .limit(10)
                .all())
-    scans_used  = current_user.scans_this_month()
-    scans_limit = current_user.scan_limit
+    if current_app.config["BILLING_ENABLED"]:
+        scans_used  = current_user.scans_this_month()
+        scans_limit = current_user.scan_limit
+    else:
+        scans_used  = current_user.scans_today()
+        scans_limit = current_user.daily_scan_limit
 
     # Load compliance + WA intel from the most recent completed scan
     compliance = {}
@@ -231,16 +242,27 @@ def submit_scan():
     else:
         sector = sector_choice
 
-    # Enforce monthly scan limit (-1 = unlimited)
-    used  = current_user.scans_this_month()
-    limit = current_user.scan_limit
-    if limit != -1 and used >= limit:
-        flash(
-            f"Monthly scan limit reached ({used}/{limit}). "
-            "Upgrade your plan for more scans.",
-            "warning"
-        )
-        return redirect(url_for("scan.dashboard"))
+    if current_app.config["BILLING_ENABLED"]:
+        # Enforce monthly scan limit (-1 = unlimited)
+        used  = current_user.scans_this_month()
+        limit = current_user.scan_limit
+        if limit != -1 and used >= limit:
+            flash(
+                f"Monthly scan limit reached ({used}/{limit}). "
+                "Upgrade your plan for more scans.",
+                "warning"
+            )
+            return redirect(url_for("scan.dashboard"))
+    else:
+        # Beta: per-account daily cap (-1 = admin, uncapped)
+        used  = current_user.scans_today()
+        limit = current_user.daily_scan_limit
+        if limit != -1 and used >= limit:
+            flash(
+                f"Daily beta limit reached ({used}/{limit}). Resets at 00:00 UTC.",
+                "warning"
+            )
+            return redirect(url_for("scan.dashboard"))
 
     # Create job
     job_id     = str(uuid.uuid4())

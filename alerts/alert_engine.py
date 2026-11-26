@@ -398,6 +398,16 @@ def dispatch_alert(
     Returns:
         dict of channel → success bool
     """
+    # Beta (billing off): email/Twilio/webhook alerts only for admin-owned
+    # scans. CLI runs have no owner and are treated as admin.
+    try:
+        from utils.billing_flag import billing_enabled, current_scan_owner_is_admin
+        if not billing_enabled() and not current_scan_owner_is_admin():
+            log.info(f"[AlertEngine] {alert_type} / {domain} — suppressed (beta, non-admin)")
+            return {}
+    except ImportError:
+        pass
+
     if channels is None:
         channels = ["email", "whatsapp", "sms", "webhook"]
 

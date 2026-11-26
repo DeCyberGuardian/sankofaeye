@@ -37,7 +37,7 @@ Available as a **CLI tool**, a **Flask web application** (multi-user, scan sched
 - [REST API & SIEM Export](#rest-api--siem-export)
 - [Project Structure](#project-structure)
 - [Configuration](#configuration)
-- [Plans & Pricing](#plans--pricing)
+<!-- BILLING: - [Plans & Pricing](#plans--pricing) -->
 - [Ethical & Legal Guidelines](#ethical--legal-guidelines)
 - [Roadmap](#roadmap)
 - [Author](#author)
@@ -220,6 +220,8 @@ ALERT_WEBHOOK_URL=https://hooks.slack.com/...
 # Domain monitoring
 WHOISXML_API_KEY=your_whoisxml_key
 
+```
+<!-- BILLING:start
 # Payment (Paystack — Ghana-first)
 PAYSTACK_SECRET_KEY=sk_live_...
 PAYSTACK_PUBLIC_KEY=pk_live_...
@@ -231,6 +233,8 @@ STRIPE_WEBHOOK_SECRET=whsec_...
 STRIPE_STARTER_PRICE_ID=price_...
 STRIPE_PROFESSIONAL_PRICE_ID=price_...
 STRIPE_ENTERPRISE_PRICE_ID=price_...
+BILLING:end -->
+```env
 
 # Scheduled scan email delivery
 SMTP_HOST=smtp.gmail.com
@@ -249,7 +253,7 @@ APP_BASE_URL=https://yourdomain.com
 | `ANTHROPIC_API_KEY` | [console.anthropic.com](https://console.anthropic.com) | Usage-based |
 | `TWILIO_ACCOUNT_SID` | [twilio.com/console](https://twilio.com/console) | Free trial |
 | `WHOISXML_API_KEY` | [whoisxmlapi.com](https://whoisxmlapi.com) | Free tier |
-| `PAYSTACK_SECRET_KEY` | [dashboard.paystack.com](https://dashboard.paystack.com) | Free (transaction fees) |
+<!-- BILLING: | `PAYSTACK_SECRET_KEY` | [dashboard.paystack.com](https://dashboard.paystack.com) | Free (transaction fees) | -->
 
 ---
 
@@ -325,8 +329,8 @@ Computes risk-score deltas between runs and sends email + WhatsApp + SMS when ne
 | Alert Settings | Configure Email, WhatsApp, SMS, and Webhook notification channels |
 | API Settings | View / copy / regenerate API key, see usage and example calls (Phase 5J) |
 | Peer Benchmarking | See how your score compares to sector peers in Ghana |
-| Plans & Billing | Free / Starter / Professional / Enterprise with Paystack + Stripe |
 | Scheduler | Automated scans, delta reports, multi-channel delivery |
+<!-- BILLING: | Plans & Billing | Free / Starter / Professional / Enterprise with Paystack + Stripe | -->
 
 ---
 
@@ -423,7 +427,7 @@ sankofaeye/
 │   │   ├── auth.py                      # Login, register, logout
 │   │   ├── scan.py                      # Dashboard, scan submission, progress polling
 │   │   ├── reports.py                   # Report listing and downloads
-│   │   ├── billing.py                   # Paystack + Stripe payment integration
+│   │   ├── billing.py                   # Payment integration (off while billing_enabled: false)
 │   │   ├── tracker.py                   # Remediation tracker + alert settings
 │   │   ├── intelligence.py              # Aegis-INT NL query (Phase 5H)
 │   │   └── api.py                       # REST API + SIEM export (Phase 5J)
@@ -514,6 +518,7 @@ alerts:
 
 ---
 
+<!-- BILLING:start
 ## Plans & Pricing
 
 | Plan | Price | Scans | Key Features |
@@ -526,6 +531,7 @@ alerts:
 Payment via **Paystack** (MTN MoMo, Telecel Cash, AirtelTigo Money, card, bank transfer) and **Stripe** (international card).
 
 ---
+BILLING:end -->
 
 ## Ethical & Legal Guidelines
 
@@ -556,10 +562,10 @@ SankofaEye is **passive-first**: with one clearly-labelled exception, it gathers
 - [x] West Africa Threat Intelligence database
 - [x] `--report-only` mode
 - [x] Flask web interface — multi-user, plans, billing
-- [x] Paystack integration (Ghana-first: MTN MoMo, card, bank transfer)
-- [x] Stripe integration skeleton (international)
+<!-- BILLING: - [x] Paystack integration (Ghana-first: MTN MoMo, card, bank transfer) -->
+<!-- BILLING: - [x] Stripe integration skeleton (international) -->
 - [x] Scheduled recurring scans + delta reports + email delivery
-- [x] 4-tier pricing: Free / Starter / Professional / Enterprise (Aegis-INT)
+<!-- BILLING: - [x] 4-tier pricing: Free / Starter / Professional / Enterprise (Aegis-INT) -->
 - [x] Phishing infrastructure detection (crt.sh + WHOIS + URLScan)
 - [x] Multi-channel alerts: Email + WhatsApp + SMS + Webhook (Slack/Teams)
 - [x] Peer benchmarking (anonymised sector score comparison)
@@ -576,7 +582,7 @@ SankofaEye is **passive-first**: with one clearly-labelled exception, it gathers
 
 **In Progress 🔄**
 - [ ] Aegis-INT DRIB integration (Enterprise — decision-ready intelligence briefs)
-- [ ] Paystack live account + Stripe activation
+<!-- BILLING: - [ ] Paystack live account + Stripe activation -->
 - [ ] Hostinger company email migration
 - [ ] Obsidian vault export (scan findings as structured markdown notes)
 

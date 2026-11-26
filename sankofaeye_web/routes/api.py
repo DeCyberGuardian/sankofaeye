@@ -76,12 +76,14 @@ def require_api_key(fn):
                 "message": "The provided API key is not valid.",
             }), 401
 
-        limit = _PLAN_RATE_LIMITS.get(user.plan, _PLAN_RATE_LIMITS["free"])
+        limit = _PLAN_RATE_LIMITS.get(user.effective_plan, _PLAN_RATE_LIMITS["free"])
         limited, remaining, reset = _rate_limited(key, limit)
         if limited:
+            plan_label = (user.plan if current_app.config["BILLING_ENABLED"]
+                          else "beta")
             resp = jsonify({
                 "error": "rate_limited",
-                "message": f"Rate limit exceeded ({limit}/hour for {user.plan} plan).",
+                "message": f"Rate limit exceeded ({limit}/hour for {plan_label} plan).",
             })
             resp.headers["X-RateLimit-Limit"]     = str(limit)
             resp.headers["X-RateLimit-Remaining"] = "0"
@@ -160,12 +162,14 @@ def _iter_finding_events(job, data):
 def me():
     user = request.api_user
     limit, remaining, reset = request.api_rate
+    billing = current_app.config["BILLING_ENABLED"]
     return _with_rate_headers(jsonify({
         "email":         user.email,
-        "plan":          user.plan,
+        "plan":          user.plan if billing else "beta",
         "api_key":       user.api_key,
-        "scan_limit":    user.scan_limit,
-        "scans_used":    user.scans_this_month(),
+        "scan_limit":    user.scan_limit if billing else user.daily_scan_limit,
+        "scans_used":    user.scans_this_month() if billing else user.scans_today(),
+        "scan_period":   "month" if billing else "day",
         "rate_limit":    {"limit": limit, "remaining": remaining, "reset": reset},
     }))
 
@@ -200,14 +204,25 @@ def api_submit_scan():
         except Exception:
             sector = None
 
-    # Enforce monthly scan quota (-1 = unlimited).
-    used  = user.scans_this_month()
-    limit = user.scan_limit
-    if limit != -1 and used >= limit:
-        return jsonify({
-            "error": "quota_exceeded",
-            "message": f"Monthly scan limit reached ({used}/{limit}).",
-        }), 402
+    if current_app.config["BILLING_ENABLED"]:
+        # Enforce monthly scan quota (-1 = unlimited).
+        used  = user.scans_this_month()
+        limit = user.scan_limit
+        if limit != -1 and used >= limit:
+            return jsonify({
+                "error": "quota_exceeded",
+                "message": f"Monthly scan limit reached ({used}/{limit}).",
+            }), 402
+    else:
+        # Beta: per-account daily cap, shared with the web UI (-1 = admin).
+        used  = user.scans_today()
+        limit = user.daily_scan_limit
+        if limit != -1 and used >= limit:
+            return _with_rate_headers((jsonify({
+                "error": "daily_limit_reached",
+                "message": f"Daily beta limit reached ({used}/{limit}). "
+                           "Resets at 00:00 UTC.",
+            }), 429))
 
     job_id     = str(uuid.uuid4())
     output_dir = os.path.join(current_app.config["SCAN_OUTPUT_DIR"], job_id)
@@ -377,7 +392,7 @@ def api_settings():
     if not current_user.api_key:
         current_user.api_key = uuid.uuid4().hex
         db.session.commit()
-    limit = _PLAN_RATE_LIMITS.get(current_user.plan, _PLAN_RATE_LIMITS["free"])
+    limit = _PLAN_RATE_LIMITS.get(current_user.effective_plan, _PLAN_RATE_LIMITS["free"])
     return render_template("api_settings.html", rate_limit=limit)
 
 

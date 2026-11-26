@@ -86,3 +86,13 @@ suppliers:
   - domain: "vendor-example.com"
     name: "Core Banking Provider"
     criticality: high
+
+# ── Beta / billing ──────────────────────────────────────────
+# billing_enabled: false hides all payment/subscription features for the beta.
+# Flip to true (or set env BILLING_ENABLED=true) and restart to restore billing.
+billing_enabled: false
+beta_daily_scan_limit: 3          # scans per account per UTC day (queued/running/complete count; failed don't)
+beta_daily_ai_query_limit: 5      # Aegis-INT AI queries per account per UTC day
+# Admin accounts (never capped) come ONLY from env ADMIN_EMAILS (comma-separated).
+# Unset = no admins (a warning is logged at startup).
+beta_invite_code: ""              # non-empty = registration requires it; env BETA_INVITE_CODE overrides

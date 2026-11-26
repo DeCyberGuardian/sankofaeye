@@ -17,8 +17,12 @@
   <h2>New Passive Exposure Scan</h2>
   {% if scans_used >= scans_limit and scans_limit != -1 %}
   <div class="alert alert-warning">
+    {% if config.BILLING_ENABLED %}
     Monthly scan limit reached ({{ scans_used }}/{{ scans_limit }}).
     <a href="#plans" style="color:var(--teal);">Upgrade your plan</a> for more scans.
+    {% else %}
+    Daily beta limit reached ({{ scans_used }}/{{ scans_limit }}). Resets at 00:00 UTC.
+    {% endif %}
   </div>
   {% endif %}
   <form method="POST" action="{{ url_for('scan.submit_scan') }}">
@@ -51,8 +55,13 @@
     <p style="font-size:11px; color:var(--muted); margin-top:8px;">
       Passive OSINT only — no active exploitation.
       Sector controls which compliance frameworks apply (e.g. BoG for financial, DPC for all).
+      {% if config.BILLING_ENABLED %}
       {% if scans_limit == -1 %}Unlimited scans (Enterprise).
       {% else %}Uses {{ scans_used }}/{{ scans_limit }} scans this month.{% endif %}
+      {% else %}
+      {% if scans_limit == -1 %}Unlimited scans (admin).
+      {% else %}Uses {{ scans_used }}/{{ scans_limit }} scans today (resets 00:00 UTC).{% endif %}
+      {% endif %}
     </p>
   </form>
 </div>
@@ -446,6 +455,7 @@
 {% endif %}
 
 <!-- ── 6. PLANS (last — value shown first) ── -->
+{% if config.BILLING_ENABLED %}
 <div id="plans" class="card">
   <h2>Plans</h2>
   {% if current_user.plan != 'free' %}
@@ -540,5 +550,6 @@
     {% endfor %}
   </div>
 </div>
+{% endif %}{# /config.BILLING_ENABLED — Plans card #}
 
 {% endblock %}

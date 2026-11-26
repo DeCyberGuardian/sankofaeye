@@ -65,11 +65,24 @@ def _load_scan_data(job_id: str):
 @login_required
 def query():
     # ── Plan gate ─────────────────────────────────────────────
-    if current_user.plan not in _ALLOWED_PLANS:
-        return jsonify({
-            "error": "upgrade_required",
-            "message": "Upgrade to Professional to query your findings with AI.",
-        }), 403
+    # LLM calls cost money per use, so the beta gate is a dedicated daily cap
+    # (not effective_plan). Admins are uncapped.
+    billing = current_app.config["BILLING_ENABLED"]
+    if billing:
+        if current_user.plan not in _ALLOWED_PLANS:
+            return jsonify({
+                "error": "upgrade_required",
+                "message": "Upgrade to Professional to query your findings with AI.",
+            }), 403
+    else:
+        used  = current_user.ai_queries_today()
+        limit = current_user.daily_ai_query_limit
+        if limit != -1 and used >= limit:
+            return jsonify({
+                "error": "daily_limit_reached",
+                "message": f"Daily beta AI query limit reached ({used}/{limit}). "
+                           "Resets at 00:00 UTC.",
+            }), 429
 
     # ── Input validation ──────────────────────────────────────
     body = request.get_json(silent=True) or {}
@@ -130,6 +143,15 @@ def query():
         ).strip()
         if not answer:
             answer = "No answer was returned. Try rephrasing your question."
+        if not billing:
+            # Count answered queries toward the beta daily cap.
+            try:
+                db = current_app.config["DB"]
+                AiQueryLog = current_app.config["AI_QUERY_MODEL"]
+                db.session.add(AiQueryLog(user_id=current_user.id, job_id=job.id))
+                db.session.commit()
+            except Exception as log_err:
+                current_app.logger.warning(f"[intelligence] AI query log failed: {log_err}")
         return jsonify({"answer": answer})
     except Exception as e:
         current_app.logger.warning(f"[intelligence] Claude API error: {e}")

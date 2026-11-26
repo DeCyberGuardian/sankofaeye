@@ -338,9 +338,17 @@ def run_all_scheduled(app_instance):
         users = User.query.filter(User.plan.in_(["starter", "professional"])).all()
         log.info(f"[Scheduler] Checking {len(users)} user(s) on paid plans")
 
+        from utils.billing_flag import billing_enabled, is_admin_email, scan_owner
+        _billing = billing_enabled()
+
         for user in users:
             interval_days = PLAN_INTERVALS.get(user.plan)
             if not interval_days:
+                continue
+
+            # Beta: scheduled scans / report emails run for admins only.
+            if not _billing and not is_admin_email(user.email):
+                log.info(f"[Scheduler] {user.email} suppressed (beta, non-admin)")
                 continue
 
             # Get all domains this user has scanned
@@ -369,9 +377,10 @@ def run_all_scheduled(app_instance):
                                           f"scheduled_{user.id}_{domain}")
                 os.makedirs(output_dir, exist_ok=True)
 
-                result = run_scheduled_scan(
-                    user.email, user.id, domain, user.plan, output_dir, config
-                )
+                with scan_owner(user.email):
+                    result = run_scheduled_scan(
+                        user.email, user.id, domain, user.plan, output_dir, config
+                    )
 
                 if result["success"]:
                     # Save to DB

@@ -53,7 +53,7 @@
 <!-- ── Phase 5H: Aegis-INT Natural Language Query ── -->
 <div class="card">
   <h2>🧠 Ask Aegis-INT</h2>
-  {% if current_user.plan in ['professional', 'enterprise'] %}
+  {% if current_user.effective_plan in ['professional', 'enterprise'] %}
   <p style="font-size:12px;color:var(--muted);margin-bottom:14px;">
     Ask plain-English questions about these findings. Answers are framed in the
     West Africa threat context with MITRE technique references.
@@ -87,7 +87,7 @@
        border-radius:4px;font-size:13px;line-height:1.6;white-space:pre-wrap;
        color:var(--text);"></div>
   <div id="aegis-error" style="display:none;margin-top:12px;" class="alert alert-error"></div>
-  {% else %}
+  {% elif config.BILLING_ENABLED %}
   <div style="text-align:center;padding:24px 16px;">
     <div style="font-size:13px;color:var(--text);font-weight:600;margin-bottom:6px;">
       Upgrade to Professional to query your findings with AI
@@ -166,7 +166,7 @@
 {% endblock %}
 
 {% block extra_js %}
-{% if current_user.plan in ['professional', 'enterprise'] %}
+{% if current_user.effective_plan in ['professional', 'enterprise'] %}
 <script>
 (function () {
   const jobId   = {{ job.id | tojson }};

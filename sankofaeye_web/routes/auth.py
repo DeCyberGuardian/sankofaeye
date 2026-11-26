@@ -29,6 +29,12 @@ def register():
     if current_user.is_authenticated:
         return redirect(url_for("scan.dashboard"))
 
+    # Optional beta invite code (config beta_invite_code / env BETA_INVITE_CODE).
+    # Empty → registration stays open.
+    from utils.billing_flag import beta_invite_code
+    import hmac
+    invite_code = beta_invite_code()
+
     if request.method == "POST":
         User = current_app.config["USER_MODEL"]
         db   = current_app.config["DB"]
@@ -36,8 +42,11 @@ def register():
         email    = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
         confirm  = request.form.get("confirm_password", "")
+        supplied = request.form.get("invite_code", "").strip()
 
-        if not email or not password:
+        if invite_code and not hmac.compare_digest(supplied.encode(), invite_code.encode()):
+            flash("A valid beta invite code is required to register.", "error")
+        elif not email or not password:
             flash("Email and password are required.", "error")
         elif password != confirm:
             flash("Passwords do not match.", "error")
@@ -51,10 +60,13 @@ def register():
             db.session.add(user)
             db.session.commit()
             login_user(user, remember=True)
-            flash("Account created. You are on the free plan — 1 scan per month.", "success")
+            if current_app.config["BILLING_ENABLED"]:
+                flash("Account created. You are on the free plan — 1 scan per month.", "success")
+            else:
+                flash("Account created. Welcome to the SankofaEye beta.", "success")
             return redirect(url_for("scan.dashboard"))
 
-    return render_template("register.html")
+    return render_template("register.html", invite_required=bool(invite_code))
 
 
 @auth_bp.route("/logout")
