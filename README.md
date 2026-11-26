@@ -340,7 +340,7 @@ Programmatic access for SOC automation and SIEM ingestion. Authenticate with an 
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/api/v1/scan` | Submit a domain (optional `sector`) → returns `job_id` |
+| POST | `/api/v1/scan` | Submit a domain (optional `sector`; required `"authorized": true`) → returns `job_id` |
 | GET | `/api/v1/scan/{job_id}` | Poll status; full results JSON when complete |
 | GET | `/api/v1/export/splunk/{job_id}` | Findings as Splunk HEC events |
 | GET | `/api/v1/export/elastic/{job_id}` | Findings as Elastic ECS documents |
@@ -348,12 +348,14 @@ Programmatic access for SOC automation and SIEM ingestion. Authenticate with an 
 
 Add `?ndjson=1` to either export endpoint for newline-delimited output (ready for Splunk HEC / Filebeat ingestion).
 
+`"authorized": true` (a JSON boolean) is the caller's attestation that they own the domain or have written authorisation to assess it, and understand scans are passive OSINT only. Without it, `POST /api/v1/scan` returns `400 attestation_required`. Every scan request, allowed or blocked, is recorded in the admin audit log.
+
 ```bash
 # Submit a scan
 curl -X POST http://localhost:5000/api/v1/scan \
   -H "X-API-Key: YOUR_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"domain": "example.com", "sector": "financial"}'
+  -d '{"domain": "example.com", "sector": "financial", "authorized": true}'
 
 # Export results to Splunk (newline-delimited)
 curl "http://localhost:5000/api/v1/export/splunk/JOB_ID?ndjson=1" \

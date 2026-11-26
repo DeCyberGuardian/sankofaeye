@@ -570,6 +570,8 @@ Examples:
         if not valid:
             print(f"[ERROR] Invalid domain: {raw_domain} — skipping")
             continue
+        from utils.scan_audit import log_cli_scan  # audit trail (source "cli")
+        log_cli_scan(domain)
         run_scan(domain, config, args.output)
 
 

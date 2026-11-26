@@ -223,15 +223,29 @@ def submit_scan():
     ScanJob = current_app.config["SCAN_JOB_MODEL"]
     JOBS    = current_app.config["JOBS"]
 
+    from routes.scan_guard import record_scan_request, check_domain_controls
+    attested = (request.form.get("authorized", "") or "").strip().lower() in ("yes", "on", "true", "1")
+
     domain = request.form.get("domain", "").strip().lower()
     if not domain:
+        record_scan_request(current_user, "", "web", "invalid_domain", attested)
         flash("Please enter a domain.", "error")
         return redirect(url_for("scan.dashboard"))
 
     # Basic validation
     import re
     if not re.match(r"^[a-zA-Z0-9][a-zA-Z0-9\-\.]{1,253}[a-zA-Z0-9]$", domain):
+        record_scan_request(current_user, domain, "web", "invalid_domain", attested)
         flash("Invalid domain format.", "error")
+        return redirect(url_for("scan.dashboard"))
+
+    # Attestation (server-side — the checkbox can be bypassed), blocked
+    # domains and the per-domain daily cap.
+    refusal = check_domain_controls(current_user, domain, attested)
+    if refusal:
+        outcome, message = refusal
+        record_scan_request(current_user, domain, "web", outcome, attested)
+        flash(message, "warning")
         return redirect(url_for("scan.dashboard"))
 
     # Sector — explicit choice from form, else auto-detect ("auto" or blank).
@@ -247,6 +261,7 @@ def submit_scan():
         used  = current_user.scans_this_month()
         limit = current_user.scan_limit
         if limit != -1 and used >= limit:
+            record_scan_request(current_user, domain, "web", "blocked_user_cap", attested)
             flash(
                 f"Monthly scan limit reached ({used}/{limit}). "
                 "Upgrade your plan for more scans.",
@@ -258,6 +273,7 @@ def submit_scan():
         used  = current_user.scans_today()
         limit = current_user.daily_scan_limit
         if limit != -1 and used >= limit:
+            record_scan_request(current_user, domain, "web", "blocked_user_cap", attested)
             flash(
                 f"Daily beta limit reached ({used}/{limit}). Resets at 00:00 UTC.",
                 "warning"
@@ -272,6 +288,7 @@ def submit_scan():
     job = ScanJob(id=job_id, user_id=current_user.id, domain=domain, status="queued")
     db.session.add(job)
     db.session.commit()
+    record_scan_request(current_user, domain, "web", "allowed", attested, scan_job_id=job_id)
 
     JOBS[job_id] = {
         "status":   "queued",

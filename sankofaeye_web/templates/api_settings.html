@@ -65,7 +65,7 @@
         <tr><th>Method</th><th>Path</th><th>Description</th></tr>
       </thead>
       <tbody>
-        <tr><td><strong>POST</strong></td><td style="font-family:monospace;font-size:12px;">/api/v1/scan</td><td style="font-size:12px;color:var(--muted);">Submit a domain — returns a job_id</td></tr>
+        <tr><td><strong>POST</strong></td><td style="font-family:monospace;font-size:12px;">/api/v1/scan</td><td style="font-size:12px;color:var(--muted);">Submit a domain — returns a job_id. Requires <code>"authorized": true</code></td></tr>
         <tr><td><strong>GET</strong></td><td style="font-family:monospace;font-size:12px;">/api/v1/scan/{job_id}</td><td style="font-size:12px;color:var(--muted);">Poll status; full results when complete</td></tr>
         <tr><td><strong>GET</strong></td><td style="font-family:monospace;font-size:12px;">/api/v1/export/splunk/{job_id}</td><td style="font-size:12px;color:var(--muted);">Findings as Splunk HEC events</td></tr>
         <tr><td><strong>GET</strong></td><td style="font-family:monospace;font-size:12px;">/api/v1/export/elastic/{job_id}</td><td style="font-size:12px;color:var(--muted);">Findings as Elastic ECS documents</td></tr>
@@ -86,7 +86,13 @@
                 font-size:12px;overflow-x:auto;line-height:1.5;"><code>curl -X POST {{ request.url_root }}api/v1/scan \
   -H "X-API-Key: {{ current_user.api_key }}" \
   -H "Content-Type: application/json" \
-  -d '{"domain": "example.com", "sector": "financial"}'</code></pre>
+  -d '{"domain": "example.com", "sector": "financial", "authorized": true}'</code></pre>
+    <p style="font-size:11px;color:var(--muted);margin-top:8px;">
+      <code style="background:var(--bg);padding:1px 5px;border-radius:3px;">"authorized": true</code>
+      (a JSON boolean) is your attestation that you own the domain or have written authorisation
+      to assess it, and that you understand scans are passive OSINT only. Without it the API
+      returns <strong>400 attestation_required</strong>. Every request is audit-logged.
+    </p>
 
     <p style="font-size:12px;color:var(--muted);margin:14px 0 8px;">Fetch results, then export to Splunk:</p>
     <pre style="background:#1e1e1e;color:#e0e0e0;padding:14px;border-radius:6px;

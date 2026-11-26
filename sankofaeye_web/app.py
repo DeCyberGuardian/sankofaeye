@@ -62,6 +62,7 @@ from routes.reports import reports_bp
 from routes.tracker import tracker_bp
 from routes.intelligence import intelligence_bp
 from routes.api import api_bp
+from routes.admin import admin_bp
 
 app.register_blueprint(auth_bp)
 app.register_blueprint(scan_bp)
@@ -74,6 +75,7 @@ if app.config["BILLING_ENABLED"]:
 app.register_blueprint(tracker_bp)
 app.register_blueprint(intelligence_bp)
 app.register_blueprint(api_bp)
+app.register_blueprint(admin_bp)
 
 
 @app.context_processor
@@ -211,6 +213,32 @@ class AiQueryLog(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow, index=True)
 
 
+class ScanAudit(db.Model):
+    """One row per scan request (web / api / cli), allowed or blocked."""
+    __tablename__ = "scan_audit"
+    id                  = db.Column(db.Integer, primary_key=True)
+    user_id             = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True, index=True)
+    user_email          = db.Column(db.String(120), nullable=True, index=True)  # as at request time
+    domain              = db.Column(db.String(255), nullable=False, index=True)  # normalised
+    attestation_version = db.Column(db.String(32), nullable=True)
+    source              = db.Column(db.String(8), nullable=False)    # web | api | cli
+    outcome             = db.Column(db.String(32), nullable=False)   # see routes/scan_guard.py
+    ip                  = db.Column(db.String(64), nullable=True)
+    user_agent          = db.Column(db.String(512), nullable=True)
+    scan_job_id         = db.Column(db.String(36), nullable=True)
+    created_at          = db.Column(db.DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+
+class BlockedDomain(db.Model):
+    """Domains non-admins may not scan (domain-owner opt-out)."""
+    __tablename__ = "blocked_domains"
+    id         = db.Column(db.Integer, primary_key=True)
+    domain     = db.Column(db.String(255), unique=True, nullable=False)  # normalised
+    reason     = db.Column(db.String(500), nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    created_by = db.Column(db.String(120), nullable=True)  # admin email
+
+
 @login_manager.user_loader
 def load_user(user_id):
     return User.query.get(int(user_id))
@@ -222,6 +250,8 @@ app.config["DB"]   = db
 app.config["USER_MODEL"]     = User
 app.config["SCAN_JOB_MODEL"] = ScanJob
 app.config["AI_QUERY_MODEL"] = AiQueryLog
+app.config["SCAN_AUDIT_MODEL"]     = ScanAudit
+app.config["BLOCKED_DOMAIN_MODEL"] = BlockedDomain
 
 # Create any missing tables (e.g. ai_query_log) — existing tables are untouched.
 with app.app_context():

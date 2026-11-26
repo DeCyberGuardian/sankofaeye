@@ -52,6 +52,14 @@
         Run Scan
       </button>
     </div>
+    <label style="display:flex; gap:8px; align-items:flex-start; font-size:12px;
+                  color:var(--text); margin-top:10px; cursor:pointer;">
+      <input type="checkbox" name="authorized" value="yes" required
+             {% if scans_used >= scans_limit and scans_limit != -1 %}disabled{% endif %}
+             style="margin-top:2px;">
+      <span>I own this domain or have written authorisation to assess it.
+            I understand this is passive OSINT only.</span>
+    </label>
     <p style="font-size:11px; color:var(--muted); margin-top:8px;">
       Passive OSINT only — no active exploitation.
       Sector controls which compliance frameworks apply (e.g. BoG for financial, DPC for all).

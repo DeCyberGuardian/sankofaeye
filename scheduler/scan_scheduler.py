@@ -371,6 +371,15 @@ def run_all_scheduled(app_instance):
                         log.info(f"[Scheduler] {domain} not due yet (next: {next_due.date()})")
                         continue
 
+                # Audit trail (scheduled runs log as source "cli" with the owning
+                # user); non-admins may not scan blocked domains.
+                from routes.scan_guard import record_scan_request, is_blocked
+                if not user.is_admin and is_blocked(domain):
+                    record_scan_request(user, domain, "cli", "blocked_domain")
+                    log.info(f"[Scheduler] {domain} is blocked — skipped")
+                    continue
+                audit_row = record_scan_request(user, domain, "cli", "allowed")
+
                 log.info(f"[Scheduler] Running scheduled scan: {domain} ({user.plan})")
 
                 output_dir = os.path.join(BASE_DIR, "output",
@@ -398,6 +407,7 @@ def run_all_scheduled(app_instance):
                         completed_at=datetime.utcnow(),
                     )
                     db.session.add(job)
+                    audit_row.scan_job_id = job.id
                     db.session.commit()
 
                     # Build delta

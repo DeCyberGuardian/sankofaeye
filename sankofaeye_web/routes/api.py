@@ -8,6 +8,9 @@ auto-generated on the User model). Rate limited per plan.
 
 Endpoints:
   POST /api/v1/scan                     submit a domain -> {job_id}
+                                        body: {"domain": "...", "authorized": true}
+                                        ("authorized": true = caller owns the domain or
+                                        has written authorisation; otherwise 400)
   GET  /api/v1/scan/<job_id>            poll status + full results JSON
   GET  /api/v1/export/splunk/<job_id>   findings as Splunk HEC events
   GET  /api/v1/export/elastic/<job_id>  findings as Elastic ECS documents
@@ -182,18 +185,40 @@ def api_submit_scan():
     ScanJob = current_app.config["SCAN_JOB_MODEL"]
     JOBS    = current_app.config["JOBS"]
 
+    from routes.scan_guard import record_scan_request, check_domain_controls
     body   = request.get_json(silent=True) or {}
     domain = str(body.get("domain", "")).strip().lower()
     sector = str(body.get("sector", "")).strip().lower() or None
+    # Must be the JSON boolean true — "true", 1, "yes" are not an attestation.
+    attested = body.get("authorized") is True
 
     if not domain:
+        record_scan_request(user, "", "api", "invalid_domain", attested)
         return jsonify({"error": "bad_request",
                         "message": "Field 'domain' is required."}), 400
 
     import re
     if not re.match(r"^[a-zA-Z0-9][a-zA-Z0-9\-\.]{1,253}[a-zA-Z0-9]$", domain):
+        record_scan_request(user, domain, "api", "invalid_domain", attested)
         return jsonify({"error": "bad_request",
                         "message": "Invalid domain format."}), 400
+
+    refusal = check_domain_controls(user, domain, attested)
+    if refusal:
+        outcome, message = refusal
+        record_scan_request(user, domain, "api", outcome, attested)
+        if outcome == "blocked_attestation":
+            return _with_rate_headers((jsonify({
+                "error": "attestation_required",
+                "message": ('Set "authorized": true in the JSON body to confirm you own '
+                            "this domain or have written authorisation to assess it. "
+                            "Scans are passive OSINT only."),
+            }), 400))
+        if outcome == "blocked_domain":
+            return _with_rate_headers((jsonify({
+                "error": "domain_unavailable", "message": message}), 403))
+        return _with_rate_headers((jsonify({
+            "error": "domain_limit_reached", "message": message}), 429))
 
     # Validate sector if supplied.
     if sector:
@@ -209,6 +234,7 @@ def api_submit_scan():
         used  = user.scans_this_month()
         limit = user.scan_limit
         if limit != -1 and used >= limit:
+            record_scan_request(user, domain, "api", "blocked_user_cap", attested)
             return jsonify({
                 "error": "quota_exceeded",
                 "message": f"Monthly scan limit reached ({used}/{limit}).",
@@ -218,6 +244,7 @@ def api_submit_scan():
         used  = user.scans_today()
         limit = user.daily_scan_limit
         if limit != -1 and used >= limit:
+            record_scan_request(user, domain, "api", "blocked_user_cap", attested)
             return _with_rate_headers((jsonify({
                 "error": "daily_limit_reached",
                 "message": f"Daily beta limit reached ({used}/{limit}). "
@@ -231,6 +258,7 @@ def api_submit_scan():
     job = ScanJob(id=job_id, user_id=user.id, domain=domain, status="queued")
     db.session.add(job)
     db.session.commit()
+    record_scan_request(user, domain, "api", "allowed", attested, scan_job_id=job_id)
 
     JOBS[job_id] = {
         "status": "queued", "progress": 0, "message": "Queued (API)...",

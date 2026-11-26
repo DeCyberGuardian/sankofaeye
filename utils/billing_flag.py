@@ -70,6 +70,14 @@ def beta_daily_ai_query_limit() -> int:
     return _int("BETA_DAILY_AI_QUERY_LIMIT", "beta_daily_ai_query_limit", 5)
 
 
+def domain_daily_scan_limit() -> int:
+    return _int("DOMAIN_DAILY_SCAN_LIMIT", "domain_daily_scan_limit", 3)
+
+
+def audit_retention_days() -> int:
+    return _int("AUDIT_RETENTION_DAYS", "audit_retention_days", 365)
+
+
 def admin_emails() -> frozenset:
     """Admin accounts come from env ADMIN_EMAILS only. Unset/empty = no admins."""
     global _warned_no_admins

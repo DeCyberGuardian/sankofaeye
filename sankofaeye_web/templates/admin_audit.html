@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Scan Audit{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div class="container">
+    <h1>Scan Audit</h1>
+    <p>Every scan request (web, API, CLI), allowed or blocked — newest first. Read-only.</p>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <form method="GET" action="{{ url_for('admin.audit') }}"
+        style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:14px;">
+    <div class="form-group" style="margin-bottom:0;">
+      <label>Domain</label>
+      <input type="text" name="domain" value="{{ f_domain }}" placeholder="example.com">
+    </div>
+    <div class="form-group" style="margin-bottom:0;">
+      <label>User email</label>
+      <input type="text" name="user" value="{{ f_user }}" placeholder="name@org.com">
+    </div>
+    <button type="submit" class="btn btn-primary">Filter</button>
+    <a href="{{ url_for('admin.audit') }}" class="btn btn-outline">Clear</a>
+    <a href="{{ url_for('admin.audit', domain=f_domain, user=f_user, format='csv') }}"
+       class="btn btn-outline">Export CSV</a>
+  </form>
+
+  <p style="font-size:12px;color:var(--muted);margin-bottom:8px;">
+    {{ total }} row(s){% if total > page_size %} — page {{ page }}{% endif %}. Times are UTC.
+  </p>
+
+  {% if rows %}
+  <table>
+    <thead>
+      <tr><th>Time (UTC)</th><th>User</th><th>Domain</th><th>Source</th><th>Outcome</th>
+          <th>Attestation</th><th>IP</th><th>Scan job</th></tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td style="white-space:nowrap;">{{ r.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+        <td>{{ r.user_email or '—' }}</td>
+        <td><strong>{{ r.domain or '—' }}</strong></td>
+        <td>{{ r.source }}</td>
+        <td><span class="badge {{ 'badge-low' if r.outcome == 'allowed' else 'badge-high' }}">{{ r.outcome }}</span></td>
+        <td>{{ r.attestation_version or '—' }}</td>
+        <td style="font-family:monospace;font-size:12px;">{{ r.ip or '—' }}</td>
+        <td style="font-family:monospace;font-size:11px;">{{ r.scan_job_id or '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div style="display:flex;gap:10px;margin-top:12px;">
+    {% if page > 1 %}
+    <a class="btn btn-outline btn-sm" href="{{ url_for('admin.audit', domain=f_domain, user=f_user, page=page-1) }}">← Newer</a>
+    {% endif %}
+    {% if page * page_size < total %}
+    <a class="btn btn-outline btn-sm" href="{{ url_for('admin.audit', domain=f_domain, user=f_user, page=page+1) }}">Older →</a>
+    {% endif %}
+  </div>
+  {% else %}
+  <p style="font-size:13px;color:var(--muted);">No audit rows match.</p>
+  {% endif %}
+</div>
+{% endblock %}

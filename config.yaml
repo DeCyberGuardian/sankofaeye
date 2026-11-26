@@ -96,3 +96,7 @@ beta_daily_ai_query_limit: 5      # Aegis-INT AI queries per account per UTC day
 # Admin accounts (never capped) come ONLY from env ADMIN_EMAILS (comma-separated).
 # Unset = no admins (a warning is logged at startup).
 beta_invite_code: ""              # non-empty = registration requires it; env BETA_INVITE_CODE overrides
+
+# ── Domain controls / audit ─────────────────────────────────
+domain_daily_scan_limit: 3        # max scans of one domain per UTC day across all non-admin users
+audit_retention_days: 365         # scan_audit rows older than this are removed by purge_scan_audit() (not scheduled)
