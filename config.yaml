@@ -27,6 +27,7 @@ modules:
   hudsonrock: true       # Compromised employee search via HudsonRock API
   dns: true              # DNS security posture (SPF / DMARC / DKIM)
   ssl: true              # SSL certificate checks
+  network: true          # Network view: A records + Shodan InternetDB + RIPEstat (no keys; DNS-only to target)
   security_headers: false  # HTTP security-headers grade — NON-INTRUSIVE ACTIVE:
                            # makes ONE direct GET to the target (appears in their
                            # logs). Off by default. Enable only for domains you
@@ -44,6 +45,7 @@ timeouts:
   hudsonrock: 30
   dns: 30
   ssl: 45
+  network: 8             # per-request timeout (DNS lookup / InternetDB / RIPEstat call)
 
 # ── Risk scoring weights ─────────────────────────────────────
 # Higher weight = more impact on overall risk score (0.0–1.0)

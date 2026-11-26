@@ -35,6 +35,7 @@ import modules.darkweb_module    as darkweb_mod
 import modules.hudsonrock_module as hudsonrock_mod
 import modules.dns_module        as dns_mod
 import modules.ssl_module        as ssl_mod
+import modules.network_module    as network_mod
 from reports.pdf_generator import generate as generate_pdf
 from utils.compliance_mapper import map_compliance
 from utils.sector import detect_sector, get_sector_profile, apply_sector_framing
@@ -162,6 +163,11 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
             "unreachable_https": [], "total_checked": 0,
             "total_issues": 0, "status": "skipped", "error": None,
         },
+        "network": {
+            "module": "network", "records": [], "skipped_ips": [],
+            "ports": [], "vulns": [], "stats": {},
+            "status": "skipped", "error": None,
+        },
     }
 
     # ── Build parallel module map ─────────────────────────────
@@ -241,6 +247,18 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
             timeout=timeouts_cfg.get("ssl", 45),
         )
 
+    # ── Network view (DNS + InternetDB + RIPEstat), post-parallel ──
+    if modules_cfg.get("network", True):
+        log.info("[Network] Running network/hosting enrichment...")
+        try:
+            results["network"] = network_mod.run(
+                domain,
+                subdomains=results["subfinder"].get("subdomains", []),
+                timeout=timeouts_cfg.get("network", 8),
+            )
+        except Exception as e:
+            log.error(f"Module [network] raised an exception: {e}")
+
     # ── Aggregate ─────────────────────────────────────────────
     findings = aggregate(
         subfinder=results["subfinder"],
@@ -253,6 +271,7 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
         dns=results["dns"],
         ssl=results["ssl"],
         target=domain,
+        network=results["network"],
     )
 
     # ── Score ─────────────────────────────────────────────────

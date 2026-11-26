@@ -10,6 +10,7 @@ from utils.logger import SankofaLogger
 from utils.tech_fingerprint import fingerprint as tech_fingerprint
 from utils.compliance_mapper import map_compliance
 from modules.momo_module import analyze_momo_exposure
+from modules.network_module import merge_exposed_services
 try:
     from intel.wa_threatdb_module import cross_reference as wa_cross_reference
 except ImportError:
@@ -29,6 +30,7 @@ def aggregate(
     dns,
     ssl,
     target,
+    network=None,
 ) -> dict:
     """
     Merge all module results into a unified findings dict.
@@ -116,6 +118,7 @@ def aggregate(
         "hudsonrock":   hudsonrock.get("status", "unknown"),
         "dns":          dns.get("status",        "unknown"),
         "ssl":          ssl.get("status",        "unknown"),
+        "network":      (network or {}).get("status", "skipped"),
     }
 
     findings = {
@@ -190,6 +193,22 @@ def aggregate(
             "total_checked":     ssl.get("total_checked", 0),
             "total_issues":      ssl_total_issues,
         },
+    }
+
+    # ── Network view (InternetDB / RIPEstat) ─────────────────
+    # Merged into exposed_services so the scorer's port/CVE checks fire;
+    # contributed records are tagged source="network".
+    if network and network.get("records"):
+        findings["exposed_services"] = merge_exposed_services(
+            findings["exposed_services"], network
+        )
+    findings["network"] = {
+        "records":     (network or {}).get("records", []),
+        "skipped_ips": (network or {}).get("skipped_ips", []),
+        "stats":       (network or {}).get("stats", {}),
+        "sources":     (network or {}).get("sources", []),
+        "started_at":  (network or {}).get("started_at", ""),
+        "status":      (network or {}).get("status", "skipped"),
     }
 
     log.info(

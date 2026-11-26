@@ -557,6 +557,75 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
         story.append(Spacer(1, 4*mm))
         story.append(PageBreak())
 
+    # ── NETWORK & HOSTING (InternetDB + RIPEstat) ────────────
+    net = findings.get("network", {}) or {}
+    net_records = net.get("records", []) or []
+    if net_records:
+        story.append(Paragraph("Network & Hosting", S["Section_H"]))
+        story.append(HRFlowable(width="100%", thickness=1, color=C_PRIMARY, spaceAfter=6))
+        shared_n = sum(1 for r in net_records if r.get("hosting") == "shared")
+        story.append(Paragraph(
+            f"<b>Public IPs:</b> {len(net_records)}  |  "
+            f"<b>On shared/budget hosting:</b> {shared_n}  |  "
+            "Passive: DNS resolution plus third-party datasets only; "
+            "no connections were made to the target's servers.",
+            S["Body"]
+        ))
+        story.append(Spacer(1, 3*mm))
+
+        host_labels = {"shared": "Shared/budget", "dedicated": "Dedicated",
+                       "cloud": "Cloud", "cdn": "CDN/proxy", "unknown": "Unknown"}
+        net_rows = [[Paragraph(h, S["Body_Bold"]) for h in
+                     ("IP", "ASN", "Holder", "Open ports", "Tags", "Hosting")]]
+        shared_rows = []
+        for i, rec in enumerate(net_records[:40], start=1):
+            asn = rec.get("asn", {}) or {}
+            idb = rec.get("internetdb", {}) or {}
+            hosting = rec.get("hosting", "unknown")
+            label = host_labels.get(hosting, hosting)
+            if hosting == "shared":
+                shared_rows.append(i)
+                label = f"<b>{label}</b>"
+            ports_txt = ", ".join(str(p) for p in idb.get("ports", [])[:12]) or (
+                "no data" if idb.get("status") == "no_data" else "—")
+            net_rows.append([
+                Paragraph(rec.get("ip", ""), S["Code"]),
+                Paragraph(f"AS{asn['asn']}" if asn.get("asn") else "—", S["Code"]),
+                Paragraph((asn.get("holder") or "—")[:40], S["Body"]),
+                Paragraph(ports_txt, S["Code"]),
+                Paragraph(", ".join(idb.get("tags", [])[:4]) or "—", S["Body"]),
+                Paragraph(label, S["Body"]),
+            ])
+
+        net_style = [
+            ("BACKGROUND",    (0, 0), (-1,  0), C_DARK),
+            ("TEXTCOLOR",     (0, 0), (-1,  0), C_WHITE),
+            ("GRID",          (0, 0), (-1, -1), 0.25, C_BORDER),
+            ("ROWBACKGROUNDS",(0, 1), (-1, -1), [C_WHITE, C_BG_LIGHT]),
+            ("TOPPADDING",    (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ("LEFTPADDING",   (0, 0), (-1, -1), 5),
+            ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
+        ]
+        for row in shared_rows:
+            net_style.append(("BACKGROUND", (0, row), (-1, row),
+                              colors.HexColor("#FFF3CD")))
+        net_table = Table(net_rows, colWidths=[28*mm, 18*mm, 40*mm, 30*mm, 24*mm, 30*mm])
+        net_table.setStyle(TableStyle(net_style))
+        story.append(net_table)
+        story.append(Spacer(1, 2*mm))
+
+        retrieved = (net.get("started_at") or "")[:10] or datetime.now().strftime("%Y-%m-%d")
+        story.append(Paragraph(
+            "Highlighted rows sit on shared/budget hosting, where neighbouring "
+            "tenants and the provider's security posture affect the target. "
+            "The hosting class is a heuristic based on the network holder and "
+            "co-hosted names.", S["Body"]))
+        story.append(Paragraph(
+            f"Data: Shodan InternetDB, RIPEstat. Retrieved {retrieved}.", S["Body"]))
+        story.append(Spacer(1, 4*mm))
+        story.append(PageBreak())
+
     # ── REGULATORY COMPLIANCE ────────────────────────────────
     compliance = findings.get("compliance", {})
     if compliance:
