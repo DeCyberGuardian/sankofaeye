@@ -88,7 +88,7 @@ def test_allowed_web_scan_writes_full_audit_row(make_user, client_for, models, a
 
 def test_cli_scan_is_audited_without_user(app, audit_rows):
     from utils.scan_audit import log_cli_scan
-    log_cli_scan("https://www.Example.org/")
+    assert log_cli_scan("https://www.Example.org/") is True
     [row] = audit_rows()
     assert (row.source, row.outcome, row.domain) == ("cli", "allowed", "example.org")
     assert row.user_id is None and row.user_email is None
@@ -115,6 +115,67 @@ def test_blocked_domain_refused_for_non_admin(db, make_user, client_for, models,
     web_scan(client_for(admin), "bank.example")
     wait_jobs()
     assert audit_rows(user_id=admin.id)[0].outcome == "allowed"
+
+
+def _block(db, models, domain):
+    db.session.add(models.BlockedDomain(domain=domain, reason="opt-out", created_by=ADMIN))
+    db.session.commit()
+
+
+def test_subdomains_of_blocked_domain_are_blocked_everywhere(db, make_user, client_for,
+                                                             models, audit_rows):
+    from routes.scan_guard import is_blocked
+    from utils.scan_audit import log_cli_scan
+    _block(db, models, "bank.example")
+    u = make_user("alice@org.test")
+    c = client_for(u)
+
+    for d in ("bank.example", "www.bank.example", "mail.bank.example", "a.b.mail.bank.example"):
+        assert is_blocked(d), d
+    r = web_scan(c, "mail.bank.example")
+    assert b"Scanning is not available for this domain." in r.data
+    r = api_scan(c, u, {"domain": "deep.mail.bank.example", "authorized": True})
+    assert r.status_code == 403 and r.json["error"] == "domain_unavailable"
+    assert log_cli_scan("mail.bank.example") is False            # CLI refuses too
+    assert models.ScanJob.query.count() == 0
+    assert [(x.source, x.outcome, x.domain) for x in audit_rows()] == [
+        ("web", "blocked_domain", "mail.bank.example"),
+        ("api", "blocked_domain", "deep.mail.bank.example"),
+        ("cli", "blocked_domain", "mail.bank.example"),
+    ]
+
+
+def test_lookalike_suffix_is_not_blocked(db, make_user, client_for, models, audit_rows, wait_jobs):
+    from routes.scan_guard import is_blocked
+    from utils.scan_audit import log_cli_scan
+    _block(db, models, "bank.example")
+    for d in ("notbank.example", "bank.example.evil.test", "mybank.example", "example"):
+        assert not is_blocked(d), d
+
+    u = make_user("alice@org.test")
+    web_scan(client_for(u), "notbank.example")
+    wait_jobs()
+    assert log_cli_scan("mybank.example") is True
+    assert [x.outcome for x in audit_rows()] == ["allowed", "allowed"]
+
+
+def test_scheduler_skips_blocked_subdomain_for_non_admin(app, db, make_user, models,
+                                                        audit_rows, monkeypatch):
+    import scheduler.scan_scheduler as ss
+    _block(db, models, "bank.example")
+    monkeypatch.setenv("BILLING_ENABLED", "true")      # scheduler runs non-admins only with billing on
+    u = make_user("payer@org.test", plan="starter")
+    for d in ("mail.bank.example", "notbank.example"):
+        db.session.add(models.ScanJob(user_id=u.id, domain=d, status="failed"))
+    db.session.commit()
+    ran = []
+    monkeypatch.setattr(ss, "run_scheduled_scan",
+                        lambda email, uid, domain, *a, **k: ran.append(domain) or
+                        {"success": False, "error": "stub"})
+    ss.run_all_scheduled(app)
+    assert ran == ["notbank.example"]
+    outcomes = {(x.domain, x.outcome) for x in audit_rows(source="cli")}
+    assert outcomes == {("mail.bank.example", "blocked_domain"), ("notbank.example", "allowed")}
 
 
 def test_blocked_domain_management_admin_only_with_csrf(db, make_user, client_for, models):

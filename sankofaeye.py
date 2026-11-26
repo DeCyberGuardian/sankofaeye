@@ -571,7 +571,9 @@ Examples:
             print(f"[ERROR] Invalid domain: {raw_domain} — skipping")
             continue
         from utils.scan_audit import log_cli_scan  # audit trail (source "cli")
-        log_cli_scan(domain)
+        if not log_cli_scan(domain):  # blocked list, subdomains included
+            print(f"[BLOCKED] {domain} — scanning is not available for this domain; skipping")
+            continue
         run_scan(domain, config, args.output)
 
 

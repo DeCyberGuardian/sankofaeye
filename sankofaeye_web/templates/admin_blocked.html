@@ -5,7 +5,7 @@
 <div class="page-header">
   <div class="container">
     <h1>Blocked Domains</h1>
-    <p>Domains non-admin users cannot scan (e.g. owner opt-out requests). Subdomains are not blocked automatically.</p>
+    <p>Domains non-admin users and CLI runs cannot scan (e.g. owner opt-out requests). Blocking a domain includes all its subdomains — blocking bank.example also blocks mail.bank.example, but not notbank.example.</p>
   </div>
 </div>
 {% endblock %}

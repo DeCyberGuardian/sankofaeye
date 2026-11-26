@@ -29,24 +29,31 @@ def normalise_domain(raw) -> str:
     return cleaned.rstrip(".")[:255]
 
 
-def log_cli_scan(domain: str) -> None:
-    """Record a CLI scan (no user) in the web app's scan_audit table.
+def log_cli_scan(domain: str) -> bool:
+    """Check the blocked list and record a CLI scan (no user) in scan_audit.
 
-    Never blocks the CLI: if the web DB can't be reached the scan still runs
-    and a warning goes to stderr.
+    Returns False if the domain (or a parent domain) is blocked — the caller
+    must skip the scan. If the web DB can't be reached at all, the scan is
+    allowed and a warning goes to stderr (fresh installs have no web DB).
     """
     try:
         web_dir = os.path.join(_BASE_DIR, "sankofaeye_web")
         if web_dir not in sys.path:
             sys.path.insert(0, web_dir)
         from app import app, db, ScanAudit
+        from routes.scan_guard import is_blocked
         with app.app_context():
+            blocked = is_blocked(domain)
             db.session.add(ScanAudit(
                 user_id=None, user_email=None,
                 domain=normalise_domain(domain),
-                attestation_version=None, source="cli", outcome="allowed",
+                attestation_version=None, source="cli",
+                outcome="blocked_domain" if blocked else "allowed",
                 ip=None, user_agent="sankofaeye-cli", scan_job_id=None,
             ))
             db.session.commit()
+            return not blocked
     except Exception as e:  # pragma: no cover - defensive
-        print(f"[WARN] scan audit log failed: {type(e).__name__}: {e}", file=sys.stderr)
+        print(f"[WARN] scan audit / blocked-list check failed: {type(e).__name__}: {e}",
+              file=sys.stderr)
+        return True

@@ -60,9 +60,22 @@ def record_scan_request(user, raw_domain, source, outcome, attested=False,
     return row
 
 
+def _parent_domains(domain):
+    """'mail.bank.example' -> ['mail.bank.example', 'bank.example', 'example'].
+
+    Suffixes on a dot boundary only, so 'notbank.example' never yields 'bank.example'.
+    """
+    parts = [p for p in normalise_domain(domain).split(".") if p]
+    return [".".join(parts[i:]) for i in range(len(parts))]
+
+
 def is_blocked(domain) -> bool:
+    """True if `domain` or any parent domain is on the blocked list (subdomains included)."""
     _, _, BlockedDomain, _ = _models()
-    return BlockedDomain.query.filter_by(domain=normalise_domain(domain)).first() is not None
+    candidates = _parent_domains(domain)
+    if not candidates:
+        return False
+    return BlockedDomain.query.filter(BlockedDomain.domain.in_(candidates)).first() is not None
 
 
 def domain_scans_today(domain) -> int:
