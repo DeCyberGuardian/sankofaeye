@@ -10,8 +10,13 @@ API keys can never reach a report.
 import re
 
 OK_STATES     = {"ok", "not_found"}
-SKIP_STATES   = {"skipped", "disabled", "unknown", "", "unsupported"}
+SKIP_STATES   = {"skipped", "disabled", "unknown", "", "unsupported", "no_key",
+                 "disabled_licence"}
 UNSUPPORTED_REASON = "no RDAP service for this TLD"
+NO_KEY_REASON      = "key not configured"
+LICENCE_REASON     = "disabled (licence approval pending)"
+# Reasons shown verbatim as "Not checked: <reason>" (no "<label> unavailable")
+FULL_NOTE_REASONS  = {UNSUPPORTED_REASON, NO_KEY_REASON, LICENCE_REASON}
 
 # (coverage key, report label)
 SOURCES = [
@@ -29,6 +34,10 @@ SOURCES = [
     ("rdap",       "RDAP (rdap.org)"),
     ("crtsh",      "crt.sh certificate transparency"),
     ("wayback",    "Wayback Machine CDX"),
+    ("otx",        "AlienVault OTX"),
+    ("urlhaus",    "abuse.ch URLhaus"),
+    ("threatfox",  "abuse.ch ThreatFox"),
+    ("ransomware", "ransomware.live"),
 ]
 LABELS = dict(SOURCES)
 LABELS["persona"] = "Persona monitoring (Ahmia)"
@@ -42,6 +51,10 @@ def short_reason(status: str, error) -> str:
         return ""
     if s == "unsupported":
         return UNSUPPORTED_REASON
+    if s == "no_key":
+        return NO_KEY_REASON
+    if s == "disabled_licence":
+        return LICENCE_REASON
     if "resolver unreachable" in e:
         return "DNS lookup failed (resolver unreachable)"
     if "dns lookup failed" in e:
@@ -125,8 +138,8 @@ def coverage_note(c: dict) -> str:
         if c.get("failed"):
             return f"OK, {c['failed']} of {c['attempted']} lookups failed"
         return ""
-    if c.get("reason") == UNSUPPORTED_REASON:
-        return f"Not checked: {UNSUPPORTED_REASON}"
+    if c.get("reason") in FULL_NOTE_REASONS:
+        return f"Not checked: {c['reason']}"
     return f"Not checked: {c['label']} unavailable ({c.get('reason') or 'not run'})"
 
 

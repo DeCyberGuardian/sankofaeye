@@ -87,3 +87,50 @@ thresholds: `history.*` in `config.yaml`.
 
 These terms have not been checked: the terms pages were not fetched while writing this
 document, so nothing here describes what they say.
+
+# Data Sources: Threat Context (`modules/threatintel_module.py`)
+
+Third-party threat-intelligence lookups. These sources send **no requests to the target's own
+servers**. Every record stores its `source` and `retrieved_at` (UTC, ISO-8601). API keys are read
+from the environment only.
+
+| | AlienVault OTX | abuse.ch URLhaus | abuse.ch ThreatFox | ransomware.live (PRO) |
+|---|---|---|---|---|
+| Endpoint | `GET https://otx.alienvault.com/api/v1/indicators/domain/<domain>/general`, `/passive_dns`, `/url_list` | `POST https://urlhaus-api.abuse.ch/v1/host/` (form `host=`) | `POST https://threatfox-api.abuse.ch/api/v1/` (JSON `{"query":"search_ioc","search_term":<domain>}`) | `GET https://api-pro.ransomware.live/victims/search?q=<registered domain>` |
+| Auth | `X-OTX-API-KEY` from `OTX_API_KEY` (optional; a no-key `general` call returned 200 on 2026-11-27) | `Auth-Key` from `ABUSECH_AUTH_KEY` (**required**; not run without it) | `Auth-Key` from `ABUSECH_AUTH_KEY` (**required**; not run without it) | `X-API-KEY` from `RANSOMWARE_LIVE_API_KEY` (**required**) |
+| `source` value | `alienvault_otx` | `abusech_urlhaus` | `abusech_threatfox` | `ransomware_live` |
+| Data used | `pulse_info.count`; pulse `name`, `tags`, `created`, `modified` (max 10); passive-DNS and URL-list **counts only** | `urls[].url` (sanitised), `url_status`, `date_added`, `threat`, `tags` | `ioc` (host only), `ioc_type`, `threat_type`, `malware_printable`, `first_seen`, `last_seen`, `confidence_level` | `group`, `attackdate` / `discovered`, `website` (v2: `domain`). Nothing else is stored |
+| Scoring | Never scored (informational) | `url_status: online` on the target or its subdomains: HIGH. Offline/unknown: informational | Informational | Website match: HIGH, carefully worded |
+| Toggle | `modules.otx` (on) | `modules.urlhaus` (on) | `modules.threatfox` (on) | `modules.ransomware_live` (**off**) |
+| Timeout / retry | `timeouts.otx` (15 s), 1 retry on network error / 429 / 5xx | `timeouts.urlhaus` (15 s per host), max `threatintel.urlhaus_max_hosts` (10) hosts, 0.3 s apart | `timeouts.threatfox` (15 s) | `timeouts.ransomware_live` (20 s) |
+| Published rate limit | Not confirmed | Not published; accounts with unusually high volumes may be limited | Same as URLhaus | 60/min, 500k/month per key (PRO spec, 2026-11-27) |
+
+## Safety controls
+- **Redirects:** never followed. A 3xx response is an error.
+- **Scope:** only results whose host is the target or one of its subdomains are kept.
+- **Coverage box:** a missing key shows "Not checked: key not configured". ransomware.live while
+  disabled shows "Not checked: disabled (licence approval pending)".
+- **ransomware.live matching:** a record matches **only** on its website/domain field: the exact
+  domain, or the same registered domain (via `tldextract` with its bundled public-suffix list,
+  `suffix_list_urls=()`, so nothing is fetched at runtime). It never matches on organisation name.
+- **Leaked content:** a matched record is reduced to group, date and matched website. Descriptions,
+  screenshots, infostealer data, press links, claim URLs, data sizes and ransom amounts are never
+  stored or rendered.
+- **Report wording:** "<domain> appears as a claimed victim of <group> on <date> per ransomware.live.
+  Leak-site claims are made by criminal groups and have not been independently verified." A
+  registered-domain match names "<registered domain> (the registered domain of <target>)".
+  Attribution "Source: Ransomware.live" is shown with every result.
+- **Threat-actor evidence:** a ransomware claim and an online URLhaus listing are added as evidence
+  text ("Observed in this scan"). They never create a new actor.
+- **Failures:** a failure in any source never fails the scan.
+
+## Commercial use: verify before charging
+
+> **TODO (owner): verify terms before charging** for each source:
+> - **AlienVault OTX:** terms were not found on the API pages read. Rate limits are not confirmed.
+> - **abuse.ch (URLhaus, ThreatFox):** free use is for not-for-profit purposes; commercial use may
+>   require a Spamhaus subscription. Confirm before paid launch.
+>   (https://abuse.ch/terms-of-use/)
+> - **ransomware.live:** commercial use requires prior written approval. Relaying customers' queries
+>   is prohibited, and attribution is required (https://www.ransomware.live/t&c). Disabled by
+>   default; do not enable in the web app without written approval.

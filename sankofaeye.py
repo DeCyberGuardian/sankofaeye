@@ -37,6 +37,7 @@ import modules.dns_module        as dns_mod
 import modules.ssl_module        as ssl_mod
 import modules.network_module    as network_mod
 import modules.history_module    as history_mod
+import modules.threatintel_module as threatintel_mod
 from reports.pdf_generator import generate as generate_pdf
 from utils.compliance_mapper import map_compliance
 from utils.sector import detect_sector, get_sector_profile, apply_sector_framing
@@ -173,6 +174,12 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
         "crtsh":   {"module": "crtsh",   "names": [], "status": "skipped", "error": None},
         "wayback": {"module": "wayback", "records": [], "stats": {},
                     "status": "skipped", "error": None},
+        "otx":        {"module": "otx", "status": "skipped", "error": None},
+        "urlhaus":    {"module": "urlhaus", "status": "skipped", "error": None},
+        "threatfox":  {"module": "threatfox", "status": "skipped", "error": None},
+        "ransomware": {"module": "ransomware", "error": None,
+                       "status": ("skipped" if modules_cfg.get("ransomware_live", False)
+                                  else "disabled_licence")},
     }
     history_cfg = config.get("history", {}) or {}
 
@@ -237,11 +244,28 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
             history_mod.run_wayback, (domain,),
             {"timeout": timeouts_cfg.get("wayback", 30)},
         )
+    # Threat context (third-party only). URLhaus runs after the parallel
+    # block so it can use the discovered subdomains.
+    if modules_cfg.get("otx", True):
+        module_map["otx"] = (
+            threatintel_mod.run_otx, (domain,),
+            {"timeout": timeouts_cfg.get("otx", 15)},
+        )
+    if modules_cfg.get("threatfox", True):
+        module_map["threatfox"] = (
+            threatintel_mod.run_threatfox, (domain,),
+            {"timeout": timeouts_cfg.get("threatfox", 15)},
+        )
+    if modules_cfg.get("ransomware_live", False):
+        module_map["ransomware"] = (
+            threatintel_mod.run_ransomware, (domain,),
+            {"timeout": timeouts_cfg.get("ransomware_live", 20)},
+        )
 
     # ── Run parallel modules ──────────────────────────────────
     log.info(f"Running {len(module_map)} module(s) in parallel...")
 
-    with ThreadPoolExecutor(max_workers=11) as executor:
+    with ThreadPoolExecutor(max_workers=14) as executor:
         future_to_key = {
             executor.submit(fn, *args, **kwargs): key
             for key, (fn, args, kwargs) in module_map.items()
@@ -260,6 +284,20 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
             emails=results["harvester"]["emails"],
             timeout=timeouts_cfg.get("hibp", 20),
         )
+
+    # ── URLhaus host lookups (third-party only), post-parallel ──
+    if modules_cfg.get("urlhaus", True):
+        try:
+            results["urlhaus"] = threatintel_mod.run_urlhaus(
+                domain,
+                hosts=(list(results["subfinder"].get("subdomains", []))
+                       + list(results["harvester"].get("hosts", []))),
+                timeout=timeouts_cfg.get("urlhaus", 15),
+                max_hosts=(config.get("threatintel", {}) or {}).get(
+                    "urlhaus_max_hosts", threatintel_mod.URLHAUS_MAX_HOSTS),
+            )
+        except Exception as e:
+            log.error(f"Module [urlhaus] raised an exception: {e}")
 
     # ── crt.sh names: merge NEW ones (capped) into the contact list ──
     known_subs = (list(results["subfinder"].get("subdomains", []))
@@ -313,6 +351,10 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
         rdap=results["rdap"],
         crtsh=results["crtsh"],
         wayback=results["wayback"],
+        otx=results["otx"],
+        urlhaus=results["urlhaus"],
+        threatfox=results["threatfox"],
+        ransomware=results["ransomware"],
     )
 
     # ── Score ─────────────────────────────────────────────────

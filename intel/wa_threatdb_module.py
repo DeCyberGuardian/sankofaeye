@@ -71,6 +71,9 @@ _DEFACE_PREFIXES = {"admin", "cms", "wp", "wordpress", "cpanel", "portal", "back
 _REMOTE_PORTS    = {22, 3389, 445, 5900}
 
 
+OBSERVED_SIGNALS = ("ransomware_claim", "malware_hosted")
+
+
 def finding_signals(findings: dict) -> dict:
     """
     Evidence signals derived from this scan's findings.
@@ -133,6 +136,17 @@ def finding_signals(findings: dict) -> dict:
         if deface:
             parts.append(f"admin/CMS subdomain(s): {', '.join(deface[:3])}")
         sig["web_defacement_surface"] = "; ".join(parts)
+
+    # Verified third-party threat context (evidence text only, never new actors)
+    tc = findings.get("threat_context", {}) or {}
+    rw = (tc.get("ransomware", {}) or {}).get("matches") or []
+    if rw:
+        from modules.threatintel_module import ransomware_claim_text
+        sig["ransomware_claim"] = ransomware_claim_text(rw[0], findings.get("target", ""))
+    online = (tc.get("urlhaus", {}) or {}).get("online") or []
+    if online:
+        sig["malware_hosted"] = (f"{len(online)} URL(s) listed online by abuse.ch URLhaus "
+                                 "as malware distribution on this domain")
 
     return sig
 
@@ -231,6 +245,7 @@ def cross_reference(target: str, findings: dict, sector_key: str = None) -> dict
 
     signals = finding_signals(findings)
     result["signals"] = sorted(signals)
+    result["observed_evidence"] = [signals[k] for k in OBSERVED_SIGNALS if k in signals]
     result["omitted_actors"] = []
 
     def _commercial_fit(actor, sector_match) -> bool:

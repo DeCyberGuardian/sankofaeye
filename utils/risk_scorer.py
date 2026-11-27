@@ -811,6 +811,79 @@ def score(findings: dict, weights: dict) -> dict:
             "severity": "informational",
         })
 
+    # ── Threat context (URLhaus / ransomware.live / OTX / ThreatFox) ──
+    tc = findings.get("threat_context", {}) or {}
+    uh = tc.get("urlhaus", {}) or {}
+    online = uh.get("online") or []
+    if online:
+        raw_score += 20
+        listed = "; ".join(f"{o.get('url_host', '')}{o.get('url_path', '')} "
+                           f"(added {o.get('date_added') or 'unknown date'})"
+                           for o in online[:3])
+        finding_details.append({
+            "finding": "Malware currently hosted on your infrastructure",
+            "detail": (f"abuse.ch URLhaus lists {len(online)} URL(s) on {target} or its "
+                       f"subdomains as online malware distribution: {listed}"
+                       f"{' …' if len(online) > 3 else ''}."),
+            "severity": "high",
+            "mitre": {"id": "T1608.001", "name": "Stage Capabilities: Upload Malware"},
+            "recommendation": (
+                "Take the listed URLs offline, find how the files were placed (compromised "
+                "CMS, credentials or upload form), remove persistence, rotate credentials, "
+                "then request removal via URLhaus."),
+            "attack_scenario": {
+                "scenario": (f"Attackers are using {target} infrastructure to distribute "
+                             "malware, abusing the domain's reputation."),
+                "impact": "Blocklisting of the domain, customer infection, evidence of a compromised server.",
+                "likelihood": "HIGH — the listing is currently online.",
+                "threat_actors": "Malware distributors abusing compromised web servers.",
+            },
+        })
+
+    rw = tc.get("ransomware", {}) or {}
+    rw_matches = rw.get("matches") or []
+    if rw_matches:
+        from modules.threatintel_module import ransomware_claim_text
+        raw_score += 20
+        more = (f" {len(rw_matches) - 1} further claim(s) are listed in the Threat Context "
+                "section." if len(rw_matches) > 1 else "")
+        finding_details.append({
+            "finding": "Claimed ransomware victim on a leak site",
+            "detail": ransomware_claim_text(rw_matches[0], target) + more,
+            "severity": "high",
+            "mitre": {"id": "T1486", "name": "Data Encrypted for Impact"},
+            "recommendation": (
+                "Treat as a potential incident: check with IT and incident response whether "
+                "the claim is known, preserve evidence, and assess data-protection "
+                "notification duties. Do not contact the group or visit the leak site."),
+            "attack_scenario": {
+                "scenario": "A criminal group publicly claims to hold data from this organisation.",
+                "impact": "Possible data exposure, extortion, regulatory and reputational impact.",
+                "likelihood": "Unverified — leak-site claims are made by criminal groups.",
+                "threat_actors": str(rw_matches[0].get("group") or "Unknown group"),
+            },
+        })
+
+    info_parts = []
+    pulses = (tc.get("otx", {}) or {}).get("pulse_count") or 0
+    if pulses:
+        info_parts.append(f"{target} is referenced in {pulses} AlienVault OTX pulse(s); "
+                          "legitimate domains often appear in pulses")
+    hist = uh.get("historical") or []
+    if hist:
+        dates = sorted(h.get("date_added") for h in hist if h.get("date_added"))
+        span = f" (added {dates[0]} to {dates[-1]})" if dates else ""
+        info_parts.append(f"{len(hist)} offline/historical URLhaus listing(s){span}")
+    iocs = (tc.get("threatfox", {}) or {}).get("iocs") or []
+    if iocs:
+        info_parts.append(f"{len(iocs)} ThreatFox IOC(s) in scope")
+    if info_parts:
+        notes.append({
+            "finding": "Threat-intelligence mentions",
+            "detail": "; ".join(info_parts) + ". Informational, not scored.",
+            "severity": "informational",
+        })
+
     # ── Cap and normalise ─────────────────────────────────────
     final_score = min(round(raw_score), 100)
 

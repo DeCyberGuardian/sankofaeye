@@ -23,7 +23,7 @@ from utils.logger import SankofaLogger
 from utils.email_scorer import score_email_security
 from utils.coverage import (
     checked as cov_checked, not_checked_text, get_coverage, count_or_na,
-    coverage_note, UNSUPPORTED_REASON,
+    coverage_note, UNSUPPORTED_REASON, FULL_NOTE_REASONS,
 )
 from utils.text import truncate_words
 from utils.compliance_mapper import status_label, compliance_footnotes
@@ -229,6 +229,116 @@ def _domain_history_section(findings: dict, hist: dict, cov: dict, S: dict) -> l
     out.append(Paragraph(
         "Data: RDAP (rdap.org / registry), crt.sh, Internet Archive Wayback CDX."
         + (f" Retrieved {max(dates)}." if dates else ""), S["Body"]))
+    out.append(Spacer(1, 4*mm))
+    out.append(PageBreak())
+    return out
+
+
+def _threat_context_section(findings: dict, tc: dict, cov: dict, S: dict) -> list:
+    """
+    'Threat Context' section. Leak-site matches show group + date only, in
+    the careful wording; no leaked-content fields exist in the data.
+    """
+    from modules.threatintel_module import ransomware_claim_text
+    esc = lambda v: xml_escape(str(v or ""))
+    target = findings.get("target", "")
+    full_w = PAGE_W - 2*MARGIN
+    out = [Paragraph("Threat Context", S["Section_H"]),
+           HRFlowable(width="100%", thickness=1, color=C_PRIMARY, spaceAfter=6),
+           Paragraph("Third-party threat-intelligence lookups only; no requests were "
+                     "sent to the target.", S["Small"]),
+           Spacer(1, 2*mm)]
+
+    def _not_ok(key):
+        c = cov.get(key)
+        return c is None or c["state"] != "OK"
+
+    def _note(key):
+        c = cov.get(key)
+        return esc(coverage_note(c) if c else "Not checked: not run") + "."
+
+    # AlienVault OTX
+    out.append(Paragraph("<b>AlienVault OTX</b>", S["Body"]))
+    otx = tc.get("otx", {}) or {}
+    if _not_ok("otx"):
+        out.append(Paragraph(_note("otx"), S["Body"]))
+    else:
+        extra = []
+        if otx.get("passive_dns_count") is not None:
+            extra.append(f"passive DNS records: {otx['passive_dns_count']}")
+        if otx.get("url_count") is not None:
+            extra.append(f"URLs indexed: {otx['url_count']}")
+        out.append(Paragraph(f"<b>Pulses referencing the domain:</b> {otx.get('pulse_count') or 0}"
+                             + (" | " + esc(", ".join(extra)) if extra else ""), S["Body"]))
+        pulses = otx.get("pulses") or []
+        if pulses:
+            rows = [[Paragraph(h, S["Body_Bold"]) for h in ("Pulse", "Tags", "Modified")]]
+            for p in pulses[:10]:
+                rows.append([Paragraph(esc(p.get("name")), S["Body"]),
+                             Paragraph(esc(", ".join(p.get("tags") or [])) or "—", S["Small"]),
+                             Paragraph(esc(p.get("modified")) or "—", S["Body"])])
+            out.append(_hist_table(rows, [80*mm, full_w - 105*mm, 25*mm]))
+        out.append(Paragraph("Pulse mentions are informational; legitimate domains often "
+                             "appear in pulses. Not scored.", S["Small"]))
+    out.append(Spacer(1, 3*mm))
+
+    # abuse.ch
+    out.append(Paragraph("<b>abuse.ch URLhaus and ThreatFox</b>", S["Body"]))
+    uh = tc.get("urlhaus", {}) or {}
+    if _not_ok("urlhaus"):
+        out.append(Paragraph("URLhaus: " + _note("urlhaus"), S["Body"]))
+    else:
+        recs = (uh.get("online") or []) + (uh.get("historical") or [])
+        if not recs:
+            out.append(Paragraph(f"URLhaus: no listings for "
+                                 f"{len(uh.get('hosts_checked') or [])} host(s) checked.", S["Body"]))
+        else:
+            rows = [[Paragraph(h, S["Body_Bold"]) for h in ("Status", "Host and path", "Date added")]]
+            for r in recs[:15]:
+                st = esc(r.get("url_status"))
+                rows.append([Paragraph(f"<b>{st.upper()}</b>" if r.get("url_status") == "online"
+                                       else st, S["Body"]),
+                             Paragraph(esc(f"{r.get('url_host', '')}{r.get('url_path', '')}"), S["Code"]),
+                             Paragraph(esc(r.get("date_added")) or "—", S["Body"])])
+            out.append(_hist_table(rows, [22*mm, full_w - 50*mm, 28*mm]))
+            out.append(Paragraph("Online listings are scored (malware currently hosted); "
+                                 "offline/historical listings are informational.", S["Small"]))
+    tf = tc.get("threatfox", {}) or {}
+    if _not_ok("threatfox"):
+        out.append(Paragraph("ThreatFox: " + _note("threatfox"), S["Body"]))
+    else:
+        iocs = tf.get("iocs") or []
+        if not iocs:
+            out.append(Paragraph("ThreatFox: no in-scope IOCs (last 6 months).", S["Body"]))
+        else:
+            rows = [[Paragraph(h, S["Body_Bold"]) for h in ("Host", "Type", "Malware", "First / last seen")]]
+            for i in iocs[:15]:
+                rows.append([Paragraph(esc(i.get("ioc_host")), S["Code"]),
+                             Paragraph(esc(i.get("threat_type") or i.get("ioc_type")), S["Small"]),
+                             Paragraph(esc(i.get("malware")) or "—", S["Small"]),
+                             Paragraph(esc(f"{i.get('first_seen') or '—'} / {i.get('last_seen') or '—'}"),
+                                       S["Small"])])
+            out.append(_hist_table(rows, [50*mm, 35*mm, full_w - 120*mm, 35*mm]))
+            out.append(Paragraph("ThreatFox IOCs are informational, not scored.", S["Small"]))
+    out.append(Spacer(1, 3*mm))
+
+    # Ransomware leak sites
+    out.append(Paragraph("<b>Ransomware leak sites</b>", S["Body"]))
+    rw = tc.get("ransomware", {}) or {}
+    if _not_ok("ransomware"):
+        out.append(Paragraph(_note("ransomware"), S["Body"]))
+    else:
+        matches = rw.get("matches") or []
+        if not matches:
+            out.append(Paragraph("No claimed-victim listing matched this domain's website.",
+                                 S["Body"]))
+        for m in matches[:10]:
+            out.append(Paragraph(esc(ransomware_claim_text(m, target)), S["Body"]))
+        out.append(Paragraph("Matched on the victim website field only, never on "
+                             "organisation name.", S["Small"]))
+        out.append(Paragraph(esc(rw.get("attribution") or
+                                 "Source: Ransomware.live (https://www.ransomware.live)"),
+                             S["Small"]))
     out.append(Spacer(1, 4*mm))
     out.append(PageBreak())
     return out
@@ -861,6 +971,14 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
                     for c in hist_cov.values()):
         story.extend(_domain_history_section(findings, hist, hist_cov, S))
 
+    # ── THREAT CONTEXT (OTX / abuse.ch / ransomware.live) ────
+    tctx = findings.get("threat_context", {}) or {}
+    tc_cov = {k: next((c for c in coverage if c.get("key") == k), None)
+              for k in ("otx", "urlhaus", "threatfox", "ransomware")}
+    if tctx and any(c and (c["state"] != "Skipped" or c.get("reason") in FULL_NOTE_REASONS)
+                    for c in tc_cov.values()):
+        story.extend(_threat_context_section(findings, tctx, tc_cov, S))
+
     # ── SSL/TLS CERTIFICATE NOTES ─────────────────────────────
     ssl_c = findings.get("ssl_certificates", {}) or {}
     ssl_cov = [c for c in coverage if c.get("key") == "ssl"]
@@ -1054,7 +1172,8 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
         story.append(t)
         story.append(Spacer(1, 6*mm))
 
-    if actors or incidents or ioc_hits:
+    observed = wa_intel.get("observed_evidence") or []
+    if actors or incidents or ioc_hits or observed:
         story.append(Paragraph("West Africa Threat Intelligence Context", S["Section_H"]))
         story.append(HRFlowable(width="100%", thickness=1, color=C_PRIMARY, spaceAfter=6))
 
@@ -1062,6 +1181,12 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
         if ctx:
             story.append(Paragraph(ctx, S["Body"]))
             story.append(Spacer(1, 4*mm))
+
+        if observed:
+            story.append(Paragraph("<b>Observed in this scan:</b>", S["Body"]))
+            for ev in observed:
+                story.append(Paragraph("• " + xml_escape(ev), S["Body"]))
+            story.append(Spacer(1, 3*mm))
 
         if actors:
             story.append(Paragraph("Threat Actors Supported by This Scan's Findings:",

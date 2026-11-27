@@ -35,6 +35,10 @@ def aggregate(
     rdap=None,
     crtsh=None,
     wayback=None,
+    otx=None,
+    urlhaus=None,
+    threatfox=None,
+    ransomware=None,
 ) -> dict:
     """
     Merge all module results into a unified findings dict.
@@ -137,6 +141,10 @@ def aggregate(
         "rdap":         (rdap or {}).get("status", "skipped"),
         "crtsh":        (crtsh or {}).get("status", "skipped"),
         "wayback":      (wayback or {}).get("status", "skipped"),
+        "otx":          (otx or {}).get("status", "skipped"),
+        "urlhaus":      (urlhaus or {}).get("status", "skipped"),
+        "threatfox":    (threatfox or {}).get("status", "skipped"),
+        "ransomware":   (ransomware or {}).get("status", "skipped"),
     }
 
     findings = {
@@ -241,7 +249,27 @@ def aggregate(
         "rdap":       rdap,
         "crtsh":      crtsh,
         "wayback":    wayback,
+        "otx":        otx,
+        "urlhaus":    urlhaus,
+        "threatfox":  threatfox,
+        "ransomware": ransomware,
     })
+
+    # ── Threat context (allowlisted fields only) ─────────────
+    def _pick(r, keys):
+        r = r or {}
+        out = {k: r.get(k) for k in keys}
+        out["status"] = r.get("status", "skipped")
+        return out
+    findings["threat_context"] = {
+        "otx":        _pick(otx, ("pulse_count", "pulses", "passive_dns_count",
+                                  "url_count", "source", "retrieved_at")),
+        "urlhaus":    _pick(urlhaus, ("online", "historical", "hosts_checked",
+                                      "source", "retrieved_at")),
+        "threatfox":  _pick(threatfox, ("iocs", "source", "retrieved_at")),
+        "ransomware": _pick(ransomware, ("matches", "attribution", "source",
+                                         "retrieved_at")),
+    }
 
     # ── Domain history (RDAP / crt.sh / Wayback CDX) ─────────
     _rd, _ct, _wb = rdap or {}, crtsh or {}, wayback or {}
