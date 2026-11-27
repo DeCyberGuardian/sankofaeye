@@ -197,6 +197,14 @@ def dashboard():
         except Exception:
             pass
 
+    # Never show "compliant": label from score/gaps (handles older JSON too)
+    compliance_notes = []
+    if compliance:
+        from utils.compliance_mapper import status_label, compliance_footnotes
+        for fw in compliance.values():
+            fw["label"] = status_label(fw)
+        compliance_notes = compliance_footnotes(compliance)
+
     from utils.sector import sector_choices
     # ── Phase 5I: Ghana Threat Calendar — active context for today ──
     try:
@@ -210,6 +218,7 @@ def dashboard():
                            scans_used=scans_used,
                            scans_limit=scans_limit,
                            compliance=compliance,
+                           compliance_notes=compliance_notes,
                            wa_intel=wa_intel,
                            momo=momo,
                            persona=persona,

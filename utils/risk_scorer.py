@@ -294,6 +294,23 @@ def get_attack_scenario(key: str, target: str) -> dict:
     }
 
 
+def missing_dmarc_detail(spf: dict) -> str:
+    """
+    Detail text for a missing DMARC record, worded by SPF strength. "Completely
+    unrestricted" only when SPF is also missing or ~all / ?all / +all.
+    """
+    from modules.dns_module import dns_check_known
+    strength = (spf or {}).get("strength", "none")
+    known = dns_check_known(spf or {})
+    if known and strength == "strong":
+        return ("No DMARC record. SPF -all limits envelope spoofing, but spoofed From: "
+                "headers are not rejected or reported without DMARC.")
+    if known and (strength in ("weak", "none") or not (spf or {}).get("present")):
+        return "No DMARC record found — domain spoofing completely unrestricted"
+    return ("No DMARC record. Spoofed From: headers are not rejected or reported "
+            "without DMARC.")
+
+
 def score(findings: dict, weights: dict) -> dict:
     log.info("[RiskScorer] Calculating risk score...")
 
@@ -563,7 +580,7 @@ def score(findings: dict, weights: dict) -> dict:
             finding_details.append({
                 "finding": "DMARC not fully enforced — domain spoofing risk",
                 "detail": (
-                    "No DMARC record found — domain spoofing completely unrestricted"
+                    missing_dmarc_detail(spf)
                     if not dmarc.get("present")
                     else "DMARC policy is 'none' — monitoring only, no enforcement"
                     if dmarc.get("policy") == "none"

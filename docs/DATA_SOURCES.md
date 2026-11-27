@@ -68,6 +68,13 @@ thresholds: `history.*` in `config.yaml`.
 - **Wayback:** only the CDX index is queried; archived pages and live URLs are never fetched.
   Query-string values are stripped (parameter names are kept), and token- or email-like path
   segments are replaced with `{redacted}`.
+- **Wayback matching:** patterns match whole path segments or filenames, never substrings.
+  - Static assets (.jpg .jpeg .png .gif .svg .ico .css .js .woff .woff2 .ttf .map) and
+    `/.well-known/` are excluded.
+  - "upload" counts only document or data files (.pdf .doc .docx .xls .xlsx .csv .sql .zip .bak
+    .tar .gz .7z .txt .json .xml).
+  - Results are deduped per (pattern, host, normalised path), keeping the latest year. The report
+    shows 15 rows in risk order, plus "+N more".
 - **Wayback scoring:** historical sensitive paths are informational and are never scored.
 - **Failures:** a failure in any source never fails the scan. It appears in the Data coverage box
   as Failed or Not checked.

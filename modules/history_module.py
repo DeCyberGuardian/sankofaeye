@@ -54,24 +54,35 @@ _HOSTNAME_RE = re.compile(
 _REDACTED_ORG = ("redact", "privacy", "withheld", "data protected", "not disclosed",
                  "gdpr")
 
-# (label, regex on the lowercased path). First match wins, so specific
-# patterns come before generic ones.
-SENSITIVE_PATTERNS = [
-    ("wp-admin",   re.compile(r"/wp-admin(/|$)|/wp-login\.php")),
-    ("phpmyadmin", re.compile(r"/phpmyadmin")),
-    (".git",       re.compile(r"/\.git(/|$)")),
-    (".env",       re.compile(r"/\.env($|[./])")),
-    (".sql",       re.compile(r"\.sql(\.gz|\.zip)?$")),
-    (".bak",       re.compile(r"\.bak$")),
-    (".zip",       re.compile(r"\.zip$")),
-    ("backup",     re.compile(r"/[^/]*backup[^/]*(/|$)")),
-    ("config",     re.compile(r"/[^/]*config[^/]*(/|$)")),
-    ("admin",      re.compile(r"/admin[^/]*(/|$)")),
-    ("login",      re.compile(r"/[^/]*(login|signin|logon)[^/]*(/|$)")),
-    ("payroll",    re.compile(r"payroll")),
-    ("staff",      re.compile(r"/staff(/|$|[._-])")),
-    ("upload",     re.compile(r"/uploads?(/|$|[._-])")),
-]
+# Sensitive-path matching works on whole path segments and filenames, never
+# substrings (so "jnews-social-login/assets" is not a "login" match).
+STATIC_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".svg", ".ico", ".css", ".js",
+               ".woff", ".woff2", ".ttf", ".map")
+DOC_EXTS = (".pdf", ".doc", ".docx", ".xls", ".xlsx", ".csv", ".sql", ".zip", ".bak",
+            ".tar", ".gz", ".7z", ".txt", ".json", ".xml")
+
+# Segment / filename-stem words per label (stem = text before the first ".")
+_SEGMENT_WORDS = {
+    "phpmyadmin": {"phpmyadmin"},
+    "backup":     {"backup", "backups"},
+    "config":     {"config", "configuration", "wp-config"},
+    "admin":      {"admin", "administrator", "admincp", "adminpanel"},
+    "login":      {"login", "signin", "sign-in", "logon", "log-in"},
+    "payroll":    {"payroll"},
+    "staff":      {"staff"},
+}
+
+# Report order: secrets / data first, then admin surfaces, then documents.
+PATTERN_RISK_ORDER = [".env", ".git", ".sql", ".bak", "backup", "phpmyadmin", ".zip",
+                      "config", "wp-admin", "admin", "login", "upload", "payroll", "staff"]
+MAX_REPORT_ROWS = 15
+
+
+def pattern_rank(label: str) -> int:
+    try:
+        return PATTERN_RISK_ORDER.index(label)
+    except ValueError:
+        return len(PATTERN_RISK_ORDER)
 
 _bootstrap_cache = {"services": None}
 
@@ -434,10 +445,42 @@ def sanitize_url(original: str):
 
 
 def match_pattern(path: str):
+    """
+    Sensitive-pattern label for a URL path, or None. Static assets and
+    /.well-known/ are excluded; matching is per segment / filename.
+    """
     p = (path or "").lower()
-    for label, rx in SENSITIVE_PATTERNS:
-        if rx.search(p):
+    if "/.well-known/" in p + "/":
+        return None
+    segs = [x for x in p.split("/") if x]
+    if not segs:
+        return None
+    filename = segs[-1] if not p.endswith("/") else ""
+    if filename.endswith(STATIC_EXTS):
+        return None
+    stems = [x.split(".")[0] if not x.startswith(".") else x for x in segs]
+
+    if any(x == ".env" or x.startswith(".env.") for x in segs):
+        return ".env"
+    if ".git" in segs:
+        return ".git"
+    if filename.endswith((".sql", ".sql.gz", ".sql.zip")):
+        return ".sql"
+    if filename.endswith(".bak"):
+        return ".bak"
+    if filename.endswith(".zip"):
+        return ".zip"
+    if "wp-admin" in segs or filename == "wp-login.php":
+        return "wp-admin"
+    for label in ("phpmyadmin", "backup", "config", "admin", "login", "payroll", "staff"):
+        if any(st in _SEGMENT_WORDS[label] for st in stems):
             return label
+    if filename == "web.config":
+        return "config"
+    # upload: only document / data files inside an upload(s) directory
+    if (filename and filename.endswith(DOC_EXTS)
+            and any(x in ("upload", "uploads") for x in segs[:-1])):
+        return "upload"
     return None
 
 
@@ -459,7 +502,7 @@ def run_wayback(domain: str, timeout: int = 30) -> dict:
             rows = data if isinstance(data, list) else []
             if rows and isinstance(rows[0], list) and rows[0][:1] == ["original"]:
                 rows = rows[1:]
-            seen, by_pattern, matched = set(), {}, 0
+            seen, by_pattern = {}, {}
             for row in rows:
                 if not isinstance(row, list) or len(row) < 2:
                     continue
@@ -477,22 +520,26 @@ def run_wayback(domain: str, timeout: int = 30) -> dict:
                 if not host or not _in_scope(host, domain):
                     continue
                 year = str(row[1])[:4] if str(row[1])[:4].isdigit() else ""
-                key = (label, host, path, year)
-                if key in seen:
+                # Dedupe per (pattern, host, normalised path), keeping the latest year
+                norm = path.split("?")[0].lower().rstrip("/") or "/"
+                key = (label, host, norm)
+                prev = seen.get(key)
+                if prev is not None and prev["year"] >= year:
                     continue
-                seen.add(key)
-                matched += 1
-                by_pattern[label] = by_pattern.get(label, 0) + 1
-                if len(result["records"]) < MAX_WAYBACK_RECORDS:
-                    result["records"].append({
-                        "pattern": label, "host": host, "path": path, "year": year,
-                        "statuscode": str(row[2])[:3] if len(row) > 2 else "",
-                        "source": SRC_WAYBACK, "retrieved_at": result["retrieved_at"],
-                    })
-            result["records"].sort(key=lambda r: (r["pattern"], r["year"]), reverse=False)
-            result["stats"]["matched"] = matched
+                seen[key] = {
+                    "pattern": label, "host": host, "path": path, "year": year,
+                    "statuscode": str(row[2])[:3] if len(row) > 2 else "",
+                    "source": SRC_WAYBACK, "retrieved_at": result["retrieved_at"],
+                }
+            records = sorted(seen.values(),
+                             key=lambda r: (pattern_rank(r["pattern"]),
+                                            -int(r["year"] or 0), r["host"], r["path"]))
+            for r in records:
+                by_pattern[r["pattern"]] = by_pattern.get(r["pattern"], 0) + 1
+            result["records"] = records[:MAX_WAYBACK_RECORDS]
+            result["stats"]["matched"] = len(records)
             result["stats"]["by_pattern"] = dict(sorted(by_pattern.items(),
-                                                        key=lambda kv: -kv[1]))
+                                                        key=lambda kv: pattern_rank(kv[0])))
         else:
             result["status"], result["error"] = "error", "invalid JSON"
     except Exception as e:  # never fail the scan

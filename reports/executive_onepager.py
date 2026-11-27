@@ -137,9 +137,19 @@ _PLAIN_ENGLISH = {
 }
 
 
-def _plain_english(finding_title: str) -> str:
+_DMARC_PARTIAL_PLAIN = (
+    "Your domain has no DMARC policy. Other controls limit some spoofing, but emails "
+    "faking your organisation as the sender are not rejected or reported.")
+
+
+def _plain_english(finding_title: str, detail: str = "") -> str:
     """Match finding title to a plain English summary."""
     title_lower = finding_title.lower()
+    # "Anyone can impersonate you" only when the scorer found spoofing unrestricted
+    d = (detail or "").lower()
+    if ("dmarc not fully enforced" in title_lower and d.startswith("no dmarc record")
+            and "completely unrestricted" not in d):
+        return _DMARC_PARTIAL_PLAIN
     for key, summary in _PLAIN_ENGLISH.items():
         if key in title_lower:
             return summary
@@ -544,7 +554,7 @@ def generate(
             sev     = f.get("severity", "low")
             sev_col = RATING_COLOURS.get(sev.lower(), C_MUTED)
             title   = f.get("finding", "")
-            plain   = _plain_english(title)
+            plain   = _plain_english(title, f.get("detail", ""))
 
             # Number badge + title + plain description in one cell
             inner = Table(
@@ -655,11 +665,8 @@ def generate(
             story.append(Spacer(1, 2 * mm))
             # One plain-English sentence about email security posture
             if scorecard.grade in ("F", "D"):
-                story.append(Paragraph(
-                    "Email authentication controls are critically insufficient. "
-                    "Your domain can be impersonated by anyone — no technical skill required.",
-                    S["muted"]
-                ))
+                from utils.email_scorer import posture_sentence
+                story.append(Paragraph(posture_sentence(scorecard), S["muted"]))
             elif scorecard.grade == "C":
                 story.append(Paragraph(
                     "Email security controls are partially in place but not fully enforced. "
@@ -708,7 +715,8 @@ def generate(
                 Paragraph(sev.upper(),
                           ParagraphStyle("efsev", parent=S["finding_body"],
                                          textColor=sev_col, fontName="Helvetica-Bold")),
-                Paragraph(_plain_english(f.get("finding", "")), S["finding_body"]),
+                Paragraph(_plain_english(f.get("finding", ""), f.get("detail", "")),
+                          S["finding_body"]),
             ])
         ef_table = Table(
             ef_rows,

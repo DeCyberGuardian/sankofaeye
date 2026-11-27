@@ -23,7 +23,8 @@ DMARC
 
 DKIM
   1+ valid selectors found → 25 pts
-  missing                  →  0 pts
+  not detected             → 12 pts (half: only common selectors are tested,
+                             so a custom selector may still be configured)
 
 Max base score: 85 pts
 Max with bonuses: 100 pts
@@ -55,6 +56,37 @@ GRADE_THRESHOLDS = [
     ( 0, "F", "Critical", "Email domain has minimal or no anti-spoofing controls. "
                            "Any attacker can impersonate this domain. Critical risk."),
 ]
+
+
+DKIM_NOT_DETECTED_PTS = 12
+
+INCOMPLETE_SENTENCE = ("Email authentication is incomplete; spoofed mail using your "
+                       "domain may still reach inboxes.")
+IMPERSONATION_SENTENCE = ("Email authentication controls are critically insufficient. "
+                          "Your domain can be impersonated by anyone — no technical "
+                          "skill required.")
+
+
+def _can_be_impersonated(spf_strength: str, dmarc_policy: str) -> bool:
+    """SPF missing / ~all / ?all / +all AND no DMARC record."""
+    return spf_strength in ("none", "weak") and dmarc_policy == "missing"
+
+
+def _summary_for(grade: str, default: str, spf_strength: str, dmarc_policy: str) -> str:
+    if grade not in ("D", "F"):
+        return default
+    if spf_strength == "strong":
+        return INCOMPLETE_SENTENCE
+    if grade == "F" and not _can_be_impersonated(spf_strength, dmarc_policy):
+        return INCOMPLETE_SENTENCE
+    return default
+
+
+def posture_sentence(sc) -> str:
+    """One plain-English sentence for D/F grades (one-pager)."""
+    if _can_be_impersonated(sc.spf_strength, sc.dmarc_policy):
+        return IMPERSONATION_SENTENCE
+    return INCOMPLETE_SENTENCE
 
 
 # ─── Colour mapping for PDF rendering ─────────────────────────────────────────
@@ -89,6 +121,9 @@ class EmailScorecard:
     dkim_score:     int = 0
     dkim_label:     str = ""
     dkim_max:       int = 25
+
+    spf_strength:   str = ""
+    dmarc_policy:   str = ""
 
     breakdown:      list = field(default_factory=list)
     recommendations: list = field(default_factory=list)
@@ -216,9 +251,11 @@ def score_email_security(dns_result: dict) -> EmailScorecard:
         dkim_label = f"DKIM ({selector_count} selector{'s' if selector_count > 1 else ''})"
         breakdown.append(("DKIM", "+25", f"{selector_count} valid selector(s) found — emails are cryptographically signed"))
     else:
-        dkim_score = 0
-        dkim_label = "DKIM (not detected)"
-        breakdown.append(("DKIM", "+0", "DKIM not detected on common selectors — custom selectors were not tested"))
+        dkim_score = DKIM_NOT_DETECTED_PTS
+        dkim_label = "DKIM: not detected (common selectors)"
+        breakdown.append(("DKIM", f"+{DKIM_NOT_DETECTED_PTS}",
+                          "DKIM not detected on common selectors — custom selectors were "
+                          "not tested, so half credit is given"))
         recommendations.append(
             "Configure DKIM signing on your mail server. Generate a key pair and publish "
             "the public key as a TXT record at: selector._domainkey.yourdomain.com"
@@ -241,7 +278,8 @@ def score_email_security(dns_result: dict) -> EmailScorecard:
             summary = s
             break
 
-    colour = GRADE_COLOURS.get(grade, "#757575")
+    colour  = GRADE_COLOURS.get(grade, "#757575")
+    summary = _summary_for(grade, summary, spf_strength, dmarc_policy)
 
     return EmailScorecard(
         score        = total,
@@ -258,6 +296,8 @@ def score_email_security(dns_result: dict) -> EmailScorecard:
         dkim_score   = dkim_score,
         dkim_label   = dkim_label,
         dkim_max     = 25,
+        spf_strength = spf_strength,
+        dmarc_policy = dmarc_policy,
         breakdown    = breakdown,
         recommendations = recommendations,
     )

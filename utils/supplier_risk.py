@@ -310,13 +310,9 @@ def apply_bog_supplier_hook(compliance: dict, supplier_risk: dict) -> dict:
         fw["passed"] = passed
         if total > 0:
             fw["score"] = int(round(passed / total * 100))
-        score = fw.get("score", 0)
-        if score >= 80:
-            fw["status"], fw["colour"] = "compliant", "#388E3C"
-        elif score >= 50:
-            fw["status"], fw["colour"] = "partial", "#F57C00"
-        else:
-            fw["status"], fw["colour"] = "non_compliant", "#D32F2F"
+        from utils.compliance_mapper import status_for, status_label
+        fw["status"], fw["colour"] = status_for(fw.get("score", 0))
+        fw["label"] = status_label(fw)
         log.info("[Supplier] BoG CISD Section 6 gap injected (BOG-06).")
 
     return compliance

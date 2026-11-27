@@ -26,7 +26,9 @@ from utils.coverage import (
     coverage_note, UNSUPPORTED_REASON,
 )
 from utils.text import truncate_words
+from utils.compliance_mapper import status_label, compliance_footnotes
 from modules.network_module import exposed_host_stats
+from modules.history_module import pattern_rank, MAX_REPORT_ROWS
 from xml.sax.saxutils import escape as xml_escape
 
 # Correctly integrated modular attack path utils
@@ -206,13 +208,15 @@ def _domain_history_section(findings: dict, hist: dict, cov: dict, S: dict) -> l
                                  S["Body"]))
         else:
             rows = [[Paragraph(h, S["Body_Bold"]) for h in ("Pattern", "Host and path", "Year")]]
-            for r in recs[:30]:
+            recs = sorted(recs, key=lambda r: (pattern_rank(r.get("pattern", "")),
+                                               -int(r.get("year") or 0)))
+            for r in recs[:MAX_REPORT_ROWS]:
                 rows.append([Paragraph(esc(r.get("pattern")), S["Body"]),
                              Paragraph(esc(f"{r.get('host', '')}{r.get('path', '')}"), S["Code"]),
                              Paragraph(esc(r.get("year")), S["Body"])])
             out.append(_hist_table(rows, [25*mm, full_w - 45*mm, 20*mm]))
-            if matched > 30:
-                out.append(Paragraph(f"+{matched - 30} more not shown.", S["Small"]))
+            if matched > MAX_REPORT_ROWS:
+                out.append(Paragraph(f"+{matched - MAX_REPORT_ROWS} more", S["Small"]))
         out.append(Paragraph(
             "Listed from the Wayback Machine index only; archived pages and live URLs "
             "were not fetched. Query-string values are removed. Informational, not scored.",
@@ -352,7 +356,7 @@ def draw_email_scorecard(scorecard) -> Drawing:
                        fillColor=bar_fill, strokeColor=None))
         d.add(String(score_x, y - 4, f"{pts}/{max_pts}", fontSize=8,
                      fontName="Helvetica", fillColor=muted, textAnchor="start"))
-        short = label if len(label) <= 32 else label[:30] + "..."
+        short = label if len(label) <= 40 else label[:38] + "..."
         txt_c = colors.white if fill_w > 70 else dark
         d.add(String(bar_x + 4, y - 4, short, fontSize=7,
                      fontName="Helvetica", fillColor=txt_c, textAnchor="start"))
@@ -912,11 +916,6 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
             Paragraph("Controls Passing", S["Body_Bold"]),
             Paragraph("Applies To", S["Body_Bold"]),
         ]]
-        status_labels = {
-            "compliant":     "COMPLIANT",
-            "partial":       "PARTIAL",
-            "non_compliant": "NON-COMPLIANT",
-        }
         for fw_key, fw in compliance.items():
             sc = fw["score"]
             col = colors.HexColor(fw["colour"])
@@ -925,7 +924,7 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
                 Paragraph(f"{sc}%",
                     ParagraphStyle("fws", fontName="Helvetica-Bold",
                                    fontSize=10, textColor=col)),
-                Paragraph(status_labels.get(fw["status"], fw["status"]),
+                Paragraph(status_label(fw),
                     ParagraphStyle("fwst", fontName="Helvetica-Bold",
                                    fontSize=8, textColor=col)),
                 Paragraph(f"{fw['passed']}/{fw['total']}", S["Body"]),
@@ -994,6 +993,8 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
             story.append(gap_table)
             story.append(Spacer(1, 4*mm))
 
+        for line in compliance_footnotes(compliance):
+            story.append(Paragraph(xml_escape(line), S["Small"]))
         story.append(PageBreak())
 
     # ── WEST AFRICA THREAT INTELLIGENCE ─────────────────────

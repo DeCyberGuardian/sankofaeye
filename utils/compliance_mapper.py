@@ -219,6 +219,52 @@ FRAMEWORKS = {
 }
 
 
+# ─── Status labels ─────────────────────────────────────────────────────────────
+# A passive external scan can find gaps but can never establish compliance,
+# so no label ever says "compliant".
+
+NO_GAPS_LABEL   = "No gaps detected (passive checks only)"
+GAPS_LABEL      = "Gaps detected"
+PASSIVE_FOOTNOTE = "A passive external scan cannot establish regulatory compliance."
+
+EMAIL_FLAGS = {
+    "spf_missing":        "missing SPF",
+    "spf_weak":           "weak SPF",
+    "dmarc_missing":      "missing DMARC",
+    "dmarc_not_enforced": "unenforced DMARC",
+    "dkim_missing":       "DKIM not detected",
+}
+
+
+def status_for(score: int) -> tuple:
+    """(status key, colour) for a framework score. 'no_gaps' only at 100%."""
+    if score >= 100:
+        return "no_gaps", "#388E3C"
+    if score >= 60:
+        return "gaps_detected", "#F57C00"
+    return "gaps_detected", "#D32F2F"
+
+
+def status_label(fw: dict) -> str:
+    """Report label for a framework result (also handles older JSON statuses)."""
+    if fw.get("score", 0) >= 100 and not fw.get("gaps"):
+        return NO_GAPS_LABEL
+    return GAPS_LABEL
+
+
+def compliance_footnotes(compliance: dict) -> list:
+    """Footnote lines: the passive-scan caveat plus any email findings no control covers."""
+    lines = [PASSIVE_FOOTNOTE]
+    for fw in (compliance or {}).values():
+        unmapped = fw.get("unmapped_email_findings") or []
+        if unmapped:
+            lines.append(
+                f"{fw.get('short', '')}: no control in this framework mapping covers email "
+                f"authentication, so {', '.join(unmapped)} is reported as a finding but not "
+                "mapped to a control gap.")
+    return lines
+
+
 # ─── Finding → check key mapping ──────────────────────────────────────────────
 
 def _extract_check_flags(findings: dict, scoring: dict) -> set:
@@ -362,15 +408,13 @@ def map_compliance(findings: dict, scoring: dict, sector: str = None) -> dict:
         passing = len(passed)
         score   = round((passing / total) * 100) if total > 0 else 100
 
-        if score >= 80:
-            status = "compliant"
-            colour = "#388E3C"
-        elif score >= 60:
-            status = "partial"
-            colour = "#F57C00"
-        else:
-            status = "non_compliant"
-            colour = "#D32F2F"
+        status, colour = status_for(score)
+
+        # Email findings present but not covered by any control in this
+        # framework: listed in the footnote rather than given an invented mapping.
+        covered = {c for control in controls for c in control["checks"]}
+        unmapped = [label for flag, label in EMAIL_FLAGS.items()
+                    if flag in flags and flag not in covered]
 
         results[fw_key] = {
             "name":         framework["name"],
@@ -378,7 +422,9 @@ def map_compliance(findings: dict, scoring: dict, sector: str = None) -> dict:
             "applies_to":   framework["applies_to"],
             "score":        score,
             "status":       status,
+            "label":        NO_GAPS_LABEL if status == "no_gaps" else GAPS_LABEL,
             "colour":       colour,
+            "unmapped_email_findings": unmapped,
             "passed":       len(passed),
             "failed":       len(failed),
             "total":        total,
