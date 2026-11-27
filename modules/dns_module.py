@@ -25,7 +25,7 @@ DKIM_SELECTORS = [
 # Lookup outcomes
 FOUND, NO_RECORD, FAILED = "found", "none", "failed"
 
-LOOKUP_LIFETIME  = 5                    # seconds per attempt
+LOOKUP_LIFETIME  = 3                    # seconds per attempt
 RETRY_BACKOFF    = (0.5, 1.0)           # two retries on the default resolver
 FALLBACK_SERVERS = ("1.1.1.1", "8.8.8.8")
 NOT_CHECKED_NOTE = "Not checked: DNS lookup failed"

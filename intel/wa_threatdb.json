@@ -1,0 +1,307 @@
+{
+  "metadata": {
+    "version": "1.0.0",
+    "last_updated": "2026-05-27",
+    "maintained_by": "AfriWealth Cyber Intelligence",
+    "description": "Curated threat intelligence database for Ghana and West Africa. Cross-referenced against SankofahEye passive scan findings.",
+    "coverage": ["Ghana", "Nigeria", "Ivory Coast", "Senegal", "Cameroon", "West Africa regional"]
+  },
+
+  "threat_actors": [
+    {
+      "id": "TA-WA-001",
+      "name": "SilverTerrier",
+      "aliases": ["Nigerian BEC Group", "Piper"],
+      "origin": "Nigeria",
+      "motivation": "Financial",
+      "sophistication": "intermediate",
+      "active_since": "2014",
+      "status": "active",
+      "description": "Prolific Nigerian threat actor group conducting Business Email Compromise at scale. Responsible for hundreds of millions in fraud losses globally. Frequently targets West African financial institutions, telecoms, and government procurement.",
+      "primary_ttps": ["T1566", "T1566.001", "T1078", "T1589.002"],
+      "target_sectors": ["Banking", "Government", "Telecom", "Oil & Gas", "NGOs"],
+      "target_countries": ["Ghana", "Nigeria", "Global"],
+      "indicators": {
+        "email_patterns": ["free email domains for BEC", "lookalike domains", "urgency language"],
+        "infrastructure": ["bulletproof hosting", "compromised legitimate accounts"],
+        "malware": ["Agent Tesla", "Remcos RAT", "FormBook", "LokiBot"]
+      },
+      "ghana_relevance": "HIGH",
+      "ghana_notes": "Actively targets Ghanaian banks, fintechs, and government procurement. Known to impersonate BoG officials and GIPC in BEC campaigns. MoMo fraud variants observed targeting MTN Ghana and AirtelTigo agents.",
+      "mitre_group_id": "G0060",
+      "references": ["https://unit42.paloaltonetworks.com/silverterrier-the-evolution-of-nigerian-business-email-compromise/"],
+      "source_url": "https://unit42.paloaltonetworks.com/silverterrier-the-evolution-of-nigerian-business-email-compromise/",
+      "source_date": "",
+      "confidence": "",
+      "source_verified": false,
+      "relevance_signals": ["mail_exposure", "weak_dmarc", "credential_exposure"]
+    },
+    {
+      "id": "TA-WA-002",
+      "name": "Ghana Cyber Army",
+      "aliases": ["GCA", "Hacktivist GH"],
+      "origin": "Ghana",
+      "motivation": "Ideological / Hacktivism",
+      "sophistication": "low-intermediate",
+      "active_since": "2019",
+      "status": "intermittent",
+      "description": "Ghanaian hacktivist collective conducting website defacement, DDoS, and data leaks targeting government and corporate entities. Activity spikes around political events and national controversies.",
+      "primary_ttps": ["T1498", "T1491.001", "T1190"],
+      "target_sectors": ["Government", "Banking", "Media"],
+      "target_countries": ["Ghana"],
+      "indicators": {
+        "infrastructure": ["public DDoS-for-hire tools", "shared hosting"],
+        "tactics": ["website defacement", "public data dumps on Telegram"]
+      },
+      "ghana_relevance": "HIGH",
+      "ghana_notes": "Targets .gov.gh domains during election cycles and national controversies. Known to deface websites and post data to Telegram channels.",
+      "mitre_group_id": null,
+      "references": [],
+      "source_url": "",
+      "source_date": "",
+      "confidence": "",
+      "source_verified": false,
+      "relevance_signals": ["web_defacement_surface", "known_cves"]
+    },
+    {
+      "id": "TA-WA-003",
+      "name": "OPERA1ER",
+      "aliases": ["DESKTOP-GROUP", "NX$M$$S"],
+      "origin": "West Africa (French-speaking)",
+      "motivation": "Financial",
+      "sophistication": "advanced",
+      "active_since": "2018",
+      "status": "active",
+      "description": "French-speaking West African APT group targeting banks and telecoms across Africa. Stolen over $30M USD from African financial institutions. Uses sophisticated spear-phishing, living-off-the-land techniques, and SWIFT fraud.",
+      "primary_ttps": ["T1566.001", "T1078", "T1021.001", "T1059.001", "T1560"],
+      "target_sectors": ["Banking", "Telecom", "Mobile Money"],
+      "target_countries": ["Ghana", "Ivory Coast", "Senegal", "Burkina Faso", "Nigeria", "Uganda", "Cameroon"],
+      "indicators": {
+        "infrastructure": ["compromised legitimate infrastructure", "VPN exit nodes in Europe"],
+        "malware": ["Cobalt Strike", "Empire", "Metasploit", "custom downloaders"],
+        "tactics": ["spear-phishing with malicious Office docs", "RDP lateral movement", "SWIFT manipulation"]
+      },
+      "ghana_relevance": "CRITICAL",
+      "ghana_notes": "Confirmed operations against at least two Ghanaian banks. Targets SWIFT operator workstations and mobile money back-office systems. The PAPSS integration at GHIPSS makes it a high-value target for this group.",
+      "mitre_group_id": null,
+      "references": ["https://www.group-ib.com/blog/opera1er/"],
+      "source_url": "https://www.group-ib.com/blog/opera1er/",
+      "source_date": "",
+      "confidence": "",
+      "source_verified": false,
+      "relevance_signals": ["swift_ebanking_subdomain", "momo_exposure", "remote_access_exposed"]
+    },
+    {
+      "id": "TA-WA-004",
+      "name": "Scattered Spider West Africa",
+      "aliases": ["WA-SIM-Swap", "Telco Insiders"],
+      "origin": "Ghana / Nigeria",
+      "motivation": "Financial",
+      "sophistication": "low-intermediate",
+      "active_since": "2020",
+      "status": "active",
+      "description": "Loosely affiliated group specialising in SIM swap fraud targeting mobile money users across West Africa. Exploits insider access at telecom operators and weak KYC processes at MoMo agents.",
+      "primary_ttps": ["T1078", "T1566", "T1589"],
+      "target_sectors": ["Telecom", "Mobile Money", "Banking"],
+      "target_countries": ["Ghana", "Nigeria", "Ivory Coast"],
+      "indicators": {
+        "tactics": ["SIM swap via corrupted telco staff", "MoMo agent impersonation", "fake KYC documentation"]
+      },
+      "ghana_relevance": "CRITICAL",
+      "ghana_notes": "Active against MTN MoMo, Telecel Cash, and AirtelTigo Money. Exploits weak SIM swap controls and insider access at agent locations. High-volume, low-sophistication attacks with significant financial impact on individuals.",
+      "mitre_group_id": null,
+      "references": [],
+      "source_url": "",
+      "source_date": "",
+      "confidence": "",
+      "source_verified": false,
+      "relevance_signals": ["momo_exposure"]
+    },
+    {
+      "id": "TA-WA-005",
+      "name": "Phishing-as-a-Service Operators",
+      "aliases": ["PaaS-WA", "BulkPhish-GH"],
+      "origin": "West Africa",
+      "motivation": "Financial",
+      "sophistication": "low",
+      "active_since": "2021",
+      "status": "active",
+      "description": "Commodity phishing operators selling phishing kits and infrastructure targeting Ghanaian and West African brands. Operate via Telegram channels, selling kits for GCB, Ecobank, MTN MoMo, and government portals.",
+      "primary_ttps": ["T1566.001", "T1583.001", "T1598"],
+      "target_sectors": ["Banking", "Mobile Money", "Government Services"],
+      "target_countries": ["Ghana", "Nigeria", "West Africa"],
+      "indicators": {
+        "infrastructure": ["lookalike domains", "free hosting (000webhost, InfinityFree)", "Telegram bot exfiltration"],
+        "kits": ["GCB Bank kit", "Ecobank kit", "Ghana Revenue Authority kit", "MTN MoMo kit"]
+      },
+      "ghana_relevance": "HIGH",
+      "ghana_notes": "Actively selling phishing kits targeting Ghanaian brands on Telegram. Illustrative lookalike patterns (examples only, not observed indicators): <bank>-<country>-login.<tld>, <operator>-momo-<country>.<tld>. DMARC misconfiguration on legitimate domains amplifies impact.",
+      "mitre_group_id": null,
+      "references": [],
+      "source_url": "",
+      "source_date": "",
+      "confidence": "",
+      "source_verified": false,
+      "relevance_signals": ["lookalike_domains", "weak_dmarc"]
+    },
+    {
+      "id": "TA-WA-006",
+      "name": "Lazarus Group (DPRK) — African Operations",
+      "aliases": ["Hidden Cobra", "Zinc", "APT38"],
+      "origin": "North Korea",
+      "motivation": "Financial (crypto theft) / Espionage",
+      "sophistication": "nation-state",
+      "active_since": "2016",
+      "status": "active",
+      "description": "North Korean state-sponsored APT with confirmed operations against African financial institutions. APT38 sub-group specifically targets SWIFT infrastructure and cryptocurrency exchanges. Known to target banks with under-resourced security teams.",
+      "primary_ttps": ["T1566.001", "T1190", "T1078", "T1560", "T1531"],
+      "target_sectors": ["Banking", "Cryptocurrency", "Financial Infrastructure"],
+      "target_countries": ["Ghana", "Nigeria", "South Africa", "Global"],
+      "indicators": {
+        "infrastructure": ["compromised third-party vendors", "supply chain attacks"],
+        "malware": ["BLINDINGCAN", "HOPLIGHT", "FASTCash malware for ATM fraud"],
+        "tactics": ["SWIFT operator compromise", "ATM cashout operations", "crypto exchange targeting"]
+      },
+      "ghana_relevance": "MEDIUM",
+      "ghana_notes": "APT38 has targeted African banks with SWIFT access. Ghana's interbank infrastructure (GHIPSS, GhIPPS Instant Pay) is a theoretical target. FASTCash malware has been used against banks in Africa for ATM fraud.",
+      "mitre_group_id": "G0032",
+      "references": ["https://www.cisa.gov/news-events/cybersecurity-advisories/aa20-239a"],
+      "source_url": "https://www.cisa.gov/news-events/cybersecurity-advisories/aa20-239a",
+      "source_date": "",
+      "confidence": "",
+      "source_verified": false,
+      "relevance_signals": ["swift_ebanking_subdomain"]
+    }
+  ],
+
+  "incident_history": [
+    {
+      "id": "INC-GH-001",
+      "date": "2023",
+      "country": "Ghana",
+      "sector": "Banking",
+      "type": "BEC / Procurement Fraud",
+      "description": "Multiple Ghanaian commercial banks reported BEC attacks where finance staff received emails appearing to come from senior executives instructing payment to new accounts. Total losses estimated at GHS 2M+.",
+      "threat_actor": "TA-WA-001",
+      "ttps": ["T1566.001", "T1078"],
+      "impact": "Financial loss, reputational damage",
+      "lessons": "DMARC enforcement and MFA on executive email accounts would have prevented or detected these attacks."
+    },
+    {
+      "id": "INC-GH-002",
+      "date": "2023",
+      "country": "Ghana",
+      "sector": "Government",
+      "type": "Website Defacement",
+      "description": "Several .gov.gh websites defaced following a national political controversy. Attackers exploited unpatched CMS installations on government subdomains.",
+      "threat_actor": "TA-WA-002",
+      "ttps": ["T1190", "T1491.001"],
+      "impact": "Reputational damage, citizen distrust",
+      "lessons": "Government subdomain hygiene and patch management are critical. Unused subdomains on .gov.gh are regularly targeted."
+    },
+    {
+      "id": "INC-GH-003",
+      "date": "2022-2024",
+      "country": "Ghana",
+      "sector": "Mobile Money",
+      "type": "SIM Swap Fraud",
+      "description": "Coordinated SIM swap attacks targeting MTN MoMo and AirtelTigo Money customers. Corrupt telecom insiders facilitated unauthorised SIM swaps, enabling account takeover and fund drainage.",
+      "threat_actor": "TA-WA-004",
+      "ttps": ["T1078", "T1566"],
+      "impact": "Individual financial losses, regulatory scrutiny of telcos",
+      "lessons": "MFA on MoMo apps, transaction velocity limits, and employee background checks at agent locations reduce risk."
+    },
+    {
+      "id": "INC-GH-004",
+      "date": "2024",
+      "country": "Ghana",
+      "sector": "Government",
+      "type": "Phishing Campaign",
+      "description": "Phishing campaign impersonating the Ghana Scholarship Secretariat targeting applicants. Fake scholarship application portals collected personal data and processing fees from thousands of students.",
+      "threat_actor": "TA-WA-005",
+      "ttps": ["T1566.001", "T1583.001"],
+      "impact": "Citizen financial loss, erosion of trust in government digital services",
+      "lessons": "DMARC p=reject on scholarships.gov.gh would prevent domain spoofing. Public awareness campaigns needed."
+    },
+    {
+      "id": "INC-WA-001",
+      "date": "2018-2022",
+      "country": "West Africa (multiple)",
+      "sector": "Banking",
+      "type": "APT / SWIFT Fraud",
+      "description": "OPERA1ER conducted a series of attacks against West African banks, stealing over $30M. Used spear-phishing to compromise bank employees, then moved laterally to SWIFT operator workstations.",
+      "threat_actor": "TA-WA-003",
+      "ttps": ["T1566.001", "T1078", "T1021.001"],
+      "impact": "Over $30M in confirmed losses across 35 attacks",
+      "lessons": "SWIFT operator workstations must be isolated. Privileged access management and anomaly detection on financial transactions are essential."
+    }
+  ],
+
+  "regional_context": {
+    "ghana_digital_landscape": {
+      "mobile_money_users": "~18 million active MoMo accounts",
+      "primary_operators": ["MTN MoMo", "Telecel Cash", "AirtelTigo Money"],
+      "key_infrastructure": ["GHIPSS (interbank settlements)", "GhIPSS Instant Pay", "PAPSS (pan-African)", "Ghana.gov portal"],
+      "regulatory_bodies": ["Bank of Ghana (BoG)", "National Communications Authority (NCA)", "Data Protection Commission (DPC)"],
+      "key_directives": [
+        "BoG Cyber and Information Security Directive (2018)",
+        "BoG Payment Systems and Services Act (2019)",
+        "Ghana Data Protection Act 2012 (Act 843)",
+        "NCA Cybersecurity Guidelines for Electronic Communications"
+      ]
+    },
+    "top_attack_vectors": [
+      {
+        "rank": 1,
+        "vector": "Business Email Compromise (BEC)",
+        "prevalence": "Very High",
+        "notes": "Dominant attack type against Ghanaian institutions. Exploits weak email authentication (DMARC/SPF/DKIM misconfigurations)."
+      },
+      {
+        "rank": 2,
+        "vector": "Mobile Money Fraud (SIM Swap + Social Engineering)",
+        "prevalence": "Very High",
+        "notes": "Targets the 18M+ MoMo user base. Combination of insider threat, social engineering, and weak KYC."
+      },
+      {
+        "rank": 3,
+        "vector": "Phishing (Brand Impersonation)",
+        "prevalence": "High",
+        "notes": "Fake GCB, Ecobank, BoG, and government portals. Amplified by DMARC misconfigurations on legitimate domains."
+      },
+      {
+        "rank": 4,
+        "vector": "Credential Stuffing",
+        "prevalence": "High",
+        "notes": "Reuse of credentials from global breach databases against Ghanaian web portals and webmail."
+      },
+      {
+        "rank": 5,
+        "vector": "Supply Chain / Third-Party Vendor Compromise",
+        "prevalence": "Medium",
+        "notes": "Targeting fintech vendors, payment processors, and IT service providers to reach multiple banks simultaneously."
+      }
+    ]
+  },
+
+  "ioc_patterns": {
+    "domain_patterns": [
+      {"pattern": "gcb-bank", "target": "GCB Bank", "type": "lookalike"},
+      {"pattern": "ecobank-gh", "target": "Ecobank Ghana", "type": "lookalike"},
+      {"pattern": "mtn-momo-gh", "target": "MTN MoMo", "type": "lookalike"},
+      {"pattern": "bog-gov", "target": "Bank of Ghana", "type": "lookalike"},
+      {"pattern": "ghipss-", "target": "GHIPSS", "type": "lookalike"},
+      {"pattern": "scholarships-gh", "target": "Ghana Scholarship Secretariat", "type": "lookalike"},
+      {"pattern": "gra-gh", "target": "Ghana Revenue Authority", "type": "lookalike"},
+      {"pattern": "gipc-gh", "target": "GIPC", "type": "lookalike"}
+    ],
+    "email_subject_patterns": [
+      "urgent payment instruction",
+      "revised bank details",
+      "scholarship application status",
+      "momo verification required",
+      "account suspension notice",
+      "BoG compliance requirement"
+    ]
+  }
+}

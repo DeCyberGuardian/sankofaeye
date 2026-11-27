@@ -37,6 +37,8 @@ output/
 logs/
 *.pdf
 *.json
+!intel/wa_threatdb.json
+!intel/threat_calendar.json
 
 # Python
 venv/

@@ -80,9 +80,9 @@ output:
 # a domain are ignored), so it never appears in another domain's report.
 personas:
   executives:
-    - name: "John Mensah"
+    - name: "Example Executive"
       title: "CEO"
-      email_pattern: "jmensah"
+      email_pattern: "example.exec"
       domain: "afriwealthintel.com"
   brand_terms:
     - {term: "afriwealth", domain: "afriwealthintel.com"}

@@ -57,20 +57,25 @@ def _timeout(*_):
 def test_lookup_retries_then_falls_back(_no_sleep):
     seen = []
 
-    def router(name, rtype, ns):
+    lifetimes = []
+
+    def router(name, rtype, ns, lifetime):
         seen.append(ns)
+        lifetimes.append(lifetime)
         if ns == "8.8.8.8":
             return _answer('"v=spf1 -all"')
         raise dns.exception.Timeout()
 
     with mock.patch.object(dns.resolver, "resolve",
-                           side_effect=lambda n, t, lifetime=None: router(n, t, None)), \
+                           side_effect=lambda n, t, lifetime=None: router(n, t, None, lifetime)), \
          mock.patch.object(dns.resolver.Resolver, "resolve",
-                           lambda self, n, t, lifetime=None: router(n, t, self.nameservers[0])):
+                           lambda self, n, t, lifetime=None:
+                               router(n, t, self.nameservers[0], lifetime)):
         outcome, recs = dm.lookup("example.gh", "TXT")
     assert outcome == dm.FOUND and recs == ['"v=spf1 -all"']
     assert seen == [None, None, None, "1.1.1.1", "8.8.8.8"]   # 2 retries, 2 fallbacks
-    assert _no_sleep.call_count == 2                         # backoff before each retry
+    assert lifetimes == [3] * 5                               # 3 s per attempt
+    assert [c.args[0] for c in _no_sleep.call_args_list] == [0.5, 1.0]   # backoff
 
 
 @pytest.mark.parametrize("exc", [dns.resolver.NXDOMAIN, dns.resolver.NoAnswer])

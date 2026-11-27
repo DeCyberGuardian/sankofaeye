@@ -1,0 +1,93 @@
+{
+  "_meta": {
+    "name": "Ghana Threat Calendar",
+    "description": "Ghana and West Africa cyber-threat seasonality. Periods when specific attack types historically spike, used to surface time-sensitive risk context on scans. Intelligence-led guidance, not a guarantee.",
+    "source": "AfriWealth Cyber Intelligence — regional CTI",
+    "version": "1.0.0",
+    "timezone": "Africa/Accra"
+  },
+  "recurring_periods": [
+    {
+      "id": "q1-close",
+      "label": "Q1 Financial Close",
+      "start": "03-15",
+      "end": "04-05",
+      "urgency": "HIGH",
+      "threat_types": ["BEC", "invoice fraud", "payment redirection"],
+      "context": "Quarter-end financial close. BEC and fraudulent payment-instruction campaigns peak as finance teams process high invoice volumes under time pressure. Recommend heightened verification on payment changes.",
+      "mitre": ["T1566", "T1657"]
+    },
+    {
+      "id": "q2-close",
+      "label": "Q2 Financial Close / Mid-Year",
+      "start": "06-15",
+      "end": "07-05",
+      "urgency": "HIGH",
+      "threat_types": ["BEC", "invoice fraud", "payment redirection"],
+      "context": "Mid-year quarter-end close. BEC campaigns peak. Recommend increased email vigilance and out-of-band verification for any change to supplier bank details.",
+      "mitre": ["T1566", "T1657"]
+    },
+    {
+      "id": "q3-close",
+      "label": "Q3 Financial Close",
+      "start": "09-15",
+      "end": "10-05",
+      "urgency": "HIGH",
+      "threat_types": ["BEC", "invoice fraud"],
+      "context": "Quarter-end financial close. Elevated BEC and invoice-fraud activity targeting finance and procurement functions.",
+      "mitre": ["T1566", "T1657"]
+    },
+    {
+      "id": "year-end-close",
+      "label": "Year-End Financial Close & Festive Season",
+      "start": "11-20",
+      "end": "01-15",
+      "urgency": "CRITICAL",
+      "threat_types": ["BEC", "payment fraud", "phishing", "mobile money fraud"],
+      "context": "Year-end close combined with the festive/holiday season is the single highest-risk window in Ghana's calendar. BEC, payment-redirection fraud, gift-card and mobile-money scams surge while staffing is reduced and transaction volumes peak. Recommend mandatory dual-approval on payments, heightened phishing awareness, and reduced reliance on single-person authorisation during leave.",
+      "mitre": ["T1566", "T1657", "T1598"]
+    },
+    {
+      "id": "easter",
+      "label": "Easter Holiday Period",
+      "start": "03-28",
+      "end": "04-02",
+      "urgency": "MEDIUM",
+      "threat_types": ["phishing", "mobile money fraud"],
+      "context": "Public holiday period with reduced staffing. Opportunistic phishing and mobile-money social-engineering increase. Maintain monitoring coverage over the break.",
+      "mitre": ["T1566"]
+    },
+    {
+      "id": "independence-day",
+      "label": "Independence Day (6 March)",
+      "start": "03-04",
+      "end": "03-08",
+      "urgency": "MEDIUM",
+      "threat_types": ["hacktivism", "defacement", "phishing"],
+      "context": "National Independence Day. Hacktivist defacement and politically themed phishing historically rise around national days, particularly against .gov.gh and high-profile brand domains.",
+      "mitre": ["T1566", "T1491"]
+    },
+    {
+      "id": "salary-week",
+      "label": "End-of-Month Salary Window",
+      "start": "monthly-25",
+      "end": "monthly-03",
+      "urgency": "MEDIUM",
+      "threat_types": ["mobile money fraud", "phishing", "SIM swap"],
+      "context": "End-of-month salary disbursement window. Mobile-money fraud, SIM-swap attacks and salary-themed phishing spike as funds move. Heightened relevance for fintech, telecom and payroll operations.",
+      "mitre": ["T1566", "T1451"]
+    }
+  ],
+  "election_periods": [
+    {
+      "id": "election-2028",
+      "label": "Ghana General Election 2028",
+      "start": "2028-10-01",
+      "end": "2029-01-15",
+      "urgency": "CRITICAL",
+      "threat_types": ["hacktivism", "disinformation", "defacement", "phishing", "DDoS"],
+      "context": "General election window. Historically the peak period for hacktivist activity, website defacement, disinformation campaigns and politically motivated phishing — concentrated on government, media, electoral and financial-infrastructure domains. Recommend maximum monitoring, incident-response readiness, and defacement/availability safeguards.",
+      "mitre": ["T1566", "T1491", "T1498"]
+    }
+  ]
+}

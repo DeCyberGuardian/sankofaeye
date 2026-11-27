@@ -497,12 +497,16 @@ output:
   log_level:       INFO
 
 # Phase 5F — Dark Web Persona Monitoring
+# Personas are monitored only when scanning their `domain`.
 personas:
   executives:
-    - name: "John Mensah"
+    - name: "Example Executive"
       title: "CEO"
-      email_pattern: "jmensah"
-  brand_terms: ["afriwealth", "sankofaeye"]
+      email_pattern: "example.exec"
+      domain: "afriwealthintel.com"
+  brand_terms:
+    - {term: "afriwealth", domain: "afriwealthintel.com"}
+    - {term: "sankofaeye", domain: "afriwealthintel.com"}
 
 # Phase 5G — Supplier / Third-Party Risk
 suppliers:
