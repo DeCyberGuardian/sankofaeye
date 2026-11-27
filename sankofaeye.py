@@ -36,6 +36,7 @@ import modules.hudsonrock_module as hudsonrock_mod
 import modules.dns_module        as dns_mod
 import modules.ssl_module        as ssl_mod
 import modules.network_module    as network_mod
+import modules.history_module    as history_mod
 from reports.pdf_generator import generate as generate_pdf
 from utils.compliance_mapper import map_compliance
 from utils.sector import detect_sector, get_sector_profile, apply_sector_framing
@@ -168,7 +169,12 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
             "ports": [], "vulns": [], "stats": {},
             "status": "skipped", "error": None,
         },
+        "rdap":    {"module": "rdap",    "status": "skipped", "error": None},
+        "crtsh":   {"module": "crtsh",   "names": [], "status": "skipped", "error": None},
+        "wayback": {"module": "wayback", "records": [], "stats": {},
+                    "status": "skipped", "error": None},
     }
+    history_cfg = config.get("history", {}) or {}
 
     # ── Build parallel module map ─────────────────────────────
     module_map = {}
@@ -213,12 +219,29 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
             dns_mod.run, (domain,),
             {"timeout": timeouts_cfg.get("dns", 30)},
         )
-
+    # Domain history (passive, third-party only)
+    if modules_cfg.get("rdap", True):
+        module_map["rdap"] = (
+            history_mod.run_rdap, (domain,),
+            {"timeout": timeouts_cfg.get("rdap", 15),
+             "scored_days": history_cfg.get("domain_expiry_scored_days", 60),
+             "info_days": history_cfg.get("domain_expiry_info_days", 90)},
+        )
+    if modules_cfg.get("crtsh", True):
+        module_map["crtsh"] = (
+            history_mod.run_crtsh, (domain,),
+            {"timeout": timeouts_cfg.get("crtsh", 20)},
+        )
+    if modules_cfg.get("wayback", True):
+        module_map["wayback"] = (
+            history_mod.run_wayback, (domain,),
+            {"timeout": timeouts_cfg.get("wayback", 30)},
+        )
 
     # ── Run parallel modules ──────────────────────────────────
     log.info(f"Running {len(module_map)} module(s) in parallel...")
 
-    with ThreadPoolExecutor(max_workers=8) as executor:
+    with ThreadPoolExecutor(max_workers=11) as executor:
         future_to_key = {
             executor.submit(fn, *args, **kwargs): key
             for key, (fn, args, kwargs) in module_map.items()
@@ -238,12 +261,26 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
             timeout=timeouts_cfg.get("hibp", 20),
         )
 
+    # ── crt.sh names: merge NEW ones (capped) into the contact list ──
+    known_subs = (list(results["subfinder"].get("subdomains", []))
+                  + list(results["harvester"].get("hosts", [])))
+    crt_new = history_mod.new_crt_subdomains(results["crtsh"], known_subs)
+    crt_cap = history_cfg.get("crtsh_contact_cap", history_mod.CRTSH_CONTACT_CAP)
+    contact_subs, crt_contacted, crt_not_contacted = history_mod.contact_list(
+        results["subfinder"].get("subdomains", []), crt_new, crt_cap)
+    if crt_new:
+        log.info(f"[History] crt.sh: {len(crt_new)} new name(s); "
+                 f"{len(crt_contacted)} passed to SSL/network (cap {crt_cap}), "
+                 f"{crt_not_contacted} not contacted (cap)")
+    results["crtsh"]["contact_cap"] = crt_cap
+    results["crtsh"]["contacted"] = crt_contacted
+
     # ── SSL runs after parallel so subfinder results exist ────
     if modules_cfg.get("ssl", True):
         log.info("[SSL] Running certificate checks...")
         results["ssl"] = ssl_mod.run(
             domain,
-            subdomains=results["subfinder"].get("subdomains", []),
+            subdomains=contact_subs,
             timeout=timeouts_cfg.get("ssl", 45),
         )
 
@@ -253,8 +290,9 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
         try:
             results["network"] = network_mod.run(
                 domain,
-                subdomains=results["subfinder"].get("subdomains", []),
+                subdomains=contact_subs,
                 timeout=timeouts_cfg.get("network", 8),
+                resolve_names=crt_contacted,
             )
         except Exception as e:
             log.error(f"Module [network] raised an exception: {e}")
@@ -272,6 +310,9 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
         ssl=results["ssl"],
         target=domain,
         network=results["network"],
+        rdap=results["rdap"],
+        crtsh=results["crtsh"],
+        wayback=results["wayback"],
     )
 
     # ── Score ─────────────────────────────────────────────────

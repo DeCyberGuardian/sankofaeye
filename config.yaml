@@ -28,6 +28,9 @@ modules:
   dns: true              # DNS security posture (SPF / DMARC / DKIM)
   ssl: true              # SSL certificate checks
   network: true          # Network view: A records + Shodan InternetDB + RIPEstat (no keys; DNS-only to target)
+  rdap: true             # Domain history: registrar / dates / nameservers via rdap.org (third-party only)
+  crtsh: true            # Domain history: certificate-transparency names via crt.sh (third-party only)
+  wayback: true          # Domain history: Wayback CDX index of historical URLs (pages never fetched)
   security_headers: false  # HTTP security-headers grade — NON-INTRUSIVE ACTIVE:
                            # makes ONE direct GET to the target (appears in their
                            # logs). Off by default. Enable only for domains you
@@ -46,6 +49,15 @@ timeouts:
   dns: 30
   ssl: 45
   network: 8             # per-request timeout (DNS lookup / InternetDB / RIPEstat call)
+  rdap: 15               # per-request timeout (rdap.org, registry RDAP, IANA bootstrap)
+  crtsh: 20              # per-request timeout; 2 retries with backoff (crt.sh is often slow / 502)
+  wayback: 30            # per-request timeout for the CDX index query
+
+# ── Domain history ──────────────────────────────────────────
+history:
+  crtsh_contact_cap: 30          # max NEW crt.sh names the SSL/network modules may contact per scan
+  domain_expiry_scored_days: 60  # RDAP expiry within N days (or passed) = scored finding
+  domain_expiry_info_days: 90    # within N days = informational note only
 
 # ── Risk scoring weights ─────────────────────────────────────
 # Higher weight = more impact on overall risk score (0.0–1.0)

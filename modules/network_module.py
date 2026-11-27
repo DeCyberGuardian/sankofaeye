@@ -67,6 +67,26 @@ def _resolve_a(host: str, timeout: int) -> list:
         return []
 
 
+def _resolves(host: str, timeout: int):
+    """
+    True if the name has an A, AAAA or CNAME record, False if it does not
+    exist or has none, None if the lookup itself failed (unknown).
+    """
+    failed = False
+    for rtype in ("A", "AAAA", "CNAME"):
+        try:
+            if dns.resolver.resolve(host, rtype, lifetime=timeout):
+                return True
+        except dns.resolver.NXDOMAIN:
+            return False
+        except dns.resolver.NoAnswer:
+            continue
+        except Exception as e:
+            log.debug(f"[Network] {rtype} lookup failed for {host}: {e}")
+            failed = True
+    return None if failed else False
+
+
 def _public_ip(value: str):
     """Return an IPv4Address if value is a globally routable unicast IPv4, else None."""
     try:
@@ -183,11 +203,18 @@ def _classify_hosting(holder: str, tags: list, hostnames: list, domain: str) -> 
 
 
 def run(domain: str, subdomains: list = None, timeout: int = 8,
-        max_hosts: int = MAX_HOSTS, max_ips: int = MAX_IPS) -> dict:
+        max_hosts: int = MAX_HOSTS, max_ips: int = MAX_IPS,
+        resolve_names: list = None) -> dict:
+    """
+    resolve_names: extra names (e.g. crt.sh) whose current resolution
+    (A/AAAA/CNAME) is reported in result["name_resolution"] as
+    {name: True | False | None}; None = lookup failed (unknown).
+    """
     result = {
         "module":      "network",
         "target":      domain,
         "records":     [],
+        "name_resolution": {},
         "skipped_ips": [],
         "ports":       [],
         "vulns":       [],
@@ -216,10 +243,12 @@ def run(domain: str, subdomains: list = None, timeout: int = 8,
         ip_hosts = {}      # public ip str -> [hostnames]
         ip_objs  = {}
         skipped  = {}
+        has_a = set()
         for host in hosts:
             addrs = _resolve_a(host, timeout)
             if addrs:
                 result["stats"]["hosts_resolved"] += 1
+                has_a.add(host)
             for a in addrs:
                 ip = _public_ip(a)
                 if ip is None:
@@ -229,6 +258,10 @@ def run(domain: str, subdomains: list = None, timeout: int = 8,
                 key = str(ip)
                 ip_objs[key] = ip
                 ip_hosts.setdefault(key, []).append(host)
+
+        for name in dict.fromkeys(resolve_names or []):
+            result["name_resolution"][name] = (True if name in has_a
+                                               else _resolves(name, timeout))
 
         result["skipped_ips"] = list(skipped.values())
         ips = list(ip_hosts)[:max_ips]

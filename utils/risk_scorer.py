@@ -743,6 +743,57 @@ def score(findings: dict, weights: dict) -> dict:
                     "severity": "informational",
                 })
 
+    # ── Domain registration expiry (RDAP) ─────────────────────
+    history = findings.get("domain_history", {}) or {}
+    rdap    = history.get("rdap", {}) or {}
+    days    = rdap.get("days_to_expiry")
+    exp_date = str(rdap.get("expires") or "")[:10]
+    if rdap.get("expiry_flag") == "scored" and days is not None:
+        passed = days < 0
+        raw_score += 10 if (passed or days <= 30) else 6
+        finding_details.append({
+            "finding": ("RDAP reports the registration expiry date has passed"
+                        if passed else f"Domain registration expires in {days} days"),
+            "detail": (
+                f"RDAP reports the registration expiry date has passed ({exp_date}); "
+                "verify with the registrar, since registry data can lag renewals."
+                if passed else
+                f"RDAP expiry date: {exp_date} ({days} days). Registrar: "
+                f"{rdap.get('registrar') or 'not published'}."
+            ),
+            "severity": "high" if (passed or days <= 30) else "medium",
+            "mitre": {"id": "T1584.001", "name": "Compromise Infrastructure: Domains"},
+            "recommendation": (
+                "Confirm the renewal with the registrar, enable auto-renew and "
+                "registrar lock, and make sure the registrar contact mailbox is monitored."
+            ),
+            "attack_scenario": {
+                "scenario": (f"If {target} lapses, anyone can re-register it and receive "
+                             "its email and web traffic."),
+                "impact": "Email interception, phishing from the real domain, loss of service.",
+                "likelihood": "MEDIUM — expiring domains are monitored and re-registered by drop-catchers.",
+                "threat_actors": "Domain drop-catchers, phishing operators.",
+            },
+        })
+    elif rdap.get("expiry_flag") == "info" and days is not None:
+        notes.append({
+            "finding": "Domain registration expiry approaching",
+            "detail": (f"RDAP expiry date {exp_date} ({days} days). Within 90 days; "
+                       "confirm renewal. Not scored."),
+            "severity": "informational",
+        })
+
+    # ── Historical sensitive paths (Wayback): informational only ─
+    wb_matched = ((history.get("wayback", {}) or {}).get("stats", {}) or {}).get("matched", 0)
+    if wb_matched:
+        notes.append({
+            "finding": "Historical sensitive paths",
+            "detail": (f"{wb_matched} archived URL(s) matched sensitive path patterns "
+                       "(Wayback Machine index only; pages not fetched). Historical "
+                       "data, not scored."),
+            "severity": "informational",
+        })
+
     # ── Cap and normalise ─────────────────────────────────────
     final_score = min(round(raw_score), 100)
 

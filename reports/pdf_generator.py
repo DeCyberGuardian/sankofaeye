@@ -23,7 +23,7 @@ from utils.logger import SankofaLogger
 from utils.email_scorer import score_email_security
 from utils.coverage import (
     checked as cov_checked, not_checked_text, get_coverage, count_or_na,
-    coverage_note,
+    coverage_note, UNSUPPORTED_REASON,
 )
 from utils.text import truncate_words
 from modules.network_module import exposed_host_stats
@@ -87,6 +87,147 @@ def build_coverage_box(coverage: list, S: dict) -> Table:
         ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
     ]))
     return t
+
+
+def _hist_table(rows, widths):
+    t = Table(rows, colWidths=widths)
+    t.setStyle(TableStyle([
+        ("BACKGROUND",    (0, 0), (-1,  0), C_DARK),
+        ("TEXTCOLOR",     (0, 0), (-1,  0), C_WHITE),
+        ("GRID",          (0, 0), (-1, -1), 0.25, C_BORDER),
+        ("ROWBACKGROUNDS",(0, 1), (-1, -1), [C_WHITE, C_BG_LIGHT]),
+        ("TOPPADDING",    (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("LEFTPADDING",   (0, 0), (-1, -1), 5),
+        ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
+    ]))
+    return t
+
+
+def _domain_history_section(findings: dict, hist: dict, cov: dict, S: dict) -> list:
+    """
+    'Domain History' section. Only allowlisted RDAP fields are rendered
+    (never contact names, emails, phones or addresses); Wayback paths are
+    already sanitized by the module and are escaped again here.
+    """
+    esc = lambda v: xml_escape(str(v or ""))
+    out = [Paragraph("Domain History", S["Section_H"]),
+           HRFlowable(width="100%", thickness=1, color=C_PRIMARY, spaceAfter=6),
+           Paragraph("Passive third-party data only: no requests were sent to the "
+                     "target's servers by this section's sources.", S["Small"]),
+           Spacer(1, 2*mm)]
+    full_w = PAGE_W - 2*MARGIN
+
+    def _not_ok(key):
+        c = cov.get(key)
+        return c is not None and c["state"] != "OK"
+
+    # Registration (RDAP)
+    out.append(Paragraph("<b>Registration (RDAP)</b>", S["Body"]))
+    rd = hist.get("rdap", {}) or {}
+    if _not_ok("rdap"):
+        out.append(Paragraph(esc(coverage_note(cov["rdap"])) + ".", S["Body"]))
+    else:
+        days = rd.get("days_to_expiry")
+        exp = esc(str(rd.get("expires") or "")[:10]) or "—"
+        if days is not None:
+            if days < 0:
+                exp += (" <b>(RDAP reports this date has passed; verify with the "
+                        "registrar)</b>")
+            elif rd.get("expiry_flag") == "scored":
+                exp += f" <b>({days} days — within 60 days)</b>"
+            elif rd.get("expiry_flag") == "info":
+                exp += f" ({days} days — within 90 days)"
+            else:
+                exp += f" ({days} days)"
+        rows = [[Paragraph("Field", S["Body_Bold"]), Paragraph("Value", S["Body_Bold"])],
+                ["Registrar", esc(rd.get("registrar")) or "Not published"]]
+        if rd.get("registrant_org"):
+            rows.append(["Registrant organisation", esc(rd["registrant_org"])])
+        rows += [["Created", esc(str(rd.get("created") or "")[:10]) or "—"],
+                 ["Updated", esc(str(rd.get("updated") or "")[:10]) or "—"],
+                 ["Expiry", exp],
+                 ["Nameservers", esc(", ".join((rd.get("nameservers") or [])[:8])) or "—"],
+                 ["Status flags", esc(", ".join((rd.get("status_flags") or [])[:8])) or "—"]]
+        rows = [rows[0]] + [[Paragraph(a, S["Body"]), Paragraph(b, S["Body"])]
+                            for a, b in rows[1:]]
+        out.append(_hist_table(rows, [45*mm, full_w - 45*mm]))
+        if rd.get("note"):
+            out.append(Paragraph(esc(rd["note"]) + ".", S["Small"]))
+    out.append(Spacer(1, 3*mm))
+
+    # Certificate transparency (crt.sh)
+    out.append(Paragraph("<b>Certificate transparency (crt.sh)</b>", S["Body"]))
+    ct = hist.get("crtsh", {}) or {}
+    if _not_ok("crtsh"):
+        out.append(Paragraph(esc(coverage_note(cov["crtsh"])) + ".", S["Body"]))
+    else:
+        subs = findings.get("subdomains", {}) or {}
+        crt_sub = subs.get("crtsh", {}) or {}
+        issuers = ", ".join(f"{esc(k)} ({v})" for k, v in
+                            list((ct.get("issuers_12m") or {}).items())[:8]) or "—"
+        out.append(Paragraph(
+            f"<b>Names in certificates:</b> {len(ct.get('names', []))}  |  "
+            f"<b>New (not seen by other sources):</b> {len(ct.get('new_names', []))}  |  "
+            f"<b>Certificates issued, last 12 months:</b> {ct.get('issued_12m', 0)}",
+            S["Body"]))
+        out.append(Paragraph(f"<b>Issuing CAs (12 months):</b> {issuers}", S["Body"]))
+        res = crt_sub.get("resolving", []) or []
+        dead = crt_sub.get("not_resolving", []) or []
+        unk = crt_sub.get("unchecked", []) or []
+        if res:
+            out.append(Paragraph(
+                f"<b>Resolving now (counted as subdomains):</b> "
+                f"{esc(', '.join(res[:20]))}{' …' if len(res) > 20 else ''}", S["Body"]))
+        if dead:
+            out.append(Paragraph(
+                f"<b>Historical (no longer resolving), not scored:</b> "
+                f"{esc(', '.join(dead[:20]))}{' …' if len(dead) > 20 else ''}", S["Body"]))
+        if unk:
+            out.append(Paragraph(
+                f"<b>Not verified (resolution not checked), not scored:</b> {len(unk)} name(s).",
+                S["Body"]))
+        if ct.get("contact_cap") is not None and ct.get("new_names"):
+            out.append(Paragraph(
+                f"At most {ct['contact_cap']} new names are passed to the SSL and network "
+                "checks per scan.", S["Small"]))
+    out.append(Spacer(1, 3*mm))
+
+    # Historical sensitive paths (Wayback CDX)
+    out.append(Paragraph("<b>Historical sensitive paths (Wayback Machine)</b>", S["Body"]))
+    wb = hist.get("wayback", {}) or {}
+    if _not_ok("wayback"):
+        out.append(Paragraph(esc(coverage_note(cov["wayback"])) + ".", S["Body"]))
+    else:
+        recs = wb.get("records", []) or []
+        matched = (wb.get("stats", {}) or {}).get("matched", len(recs))
+        if not recs:
+            out.append(Paragraph("No archived URLs matched the sensitive path patterns.",
+                                 S["Body"]))
+        else:
+            rows = [[Paragraph(h, S["Body_Bold"]) for h in ("Pattern", "Host and path", "Year")]]
+            for r in recs[:30]:
+                rows.append([Paragraph(esc(r.get("pattern")), S["Body"]),
+                             Paragraph(esc(f"{r.get('host', '')}{r.get('path', '')}"), S["Code"]),
+                             Paragraph(esc(r.get("year")), S["Body"])])
+            out.append(_hist_table(rows, [25*mm, full_w - 45*mm, 20*mm]))
+            if matched > 30:
+                out.append(Paragraph(f"+{matched - 30} more not shown.", S["Small"]))
+        out.append(Paragraph(
+            "Listed from the Wayback Machine index only; archived pages and live URLs "
+            "were not fetched. Query-string values are removed. Informational, not scored.",
+            S["Small"]))
+
+    dates = [str(x.get("retrieved_at") or "")[:10] for x in
+             (hist.get("rdap", {}), hist.get("crtsh", {}), hist.get("wayback", {}))
+             if x and x.get("retrieved_at")]
+    out.append(Spacer(1, 2*mm))
+    out.append(Paragraph(
+        "Data: RDAP (rdap.org / registry), crt.sh, Internet Archive Wayback CDX."
+        + (f" Retrieved {max(dates)}." if dates else ""), S["Body"]))
+    out.append(Spacer(1, 4*mm))
+    out.append(PageBreak())
+    return out
 
 
 def build_styles():
@@ -707,6 +848,14 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
             f"Data: Shodan InternetDB, RIPEstat. Retrieved {retrieved}.", S["Body"]))
         story.append(Spacer(1, 4*mm))
         story.append(PageBreak())
+
+    # ── DOMAIN HISTORY (RDAP / crt.sh / Wayback CDX) ─────────
+    hist = findings.get("domain_history", {}) or {}
+    hist_cov = {k: next((c for c in coverage if c.get("key") == k), None)
+                for k in ("rdap", "crtsh", "wayback")}
+    if hist and any(c and (c["state"] != "Skipped" or c.get("reason") == UNSUPPORTED_REASON)
+                    for c in hist_cov.values()):
+        story.extend(_domain_history_section(findings, hist, hist_cov, S))
 
     # ── SSL/TLS CERTIFICATE NOTES ─────────────────────────────
     ssl_c = findings.get("ssl_certificates", {}) or {}

@@ -33,3 +33,50 @@ resolution. Every record stores its `source` and `retrieved_at` (UTC, ISO-8601).
 
 These terms have not been checked: the current terms pages were not fetched while
 writing this document, so nothing here describes what they say.
+
+# Data Sources: Domain History (`modules/history_module.py`)
+
+Passive domain history from keyless third-party datasets. These sources send **no
+requests to the target's own servers**. Every record stores its `source` and
+`retrieved_at` (UTC, ISO-8601). Toggles: `modules.rdap`, `modules.crtsh` and
+`modules.wayback`. Timeouts: `timeouts.rdap|crtsh|wayback`. Cap and expiry
+thresholds: `history.*` in `config.yaml`.
+
+| | RDAP | crt.sh | Wayback CDX |
+|---|---|---|---|
+| Endpoint | `https://rdap.org/domain/<domain>`, which redirects to the registry's RDAP server. The redirect is checked against `https://data.iana.org/rdap/dns.json` | `https://crt.sh/?q=%25.<domain>&output=json` | `https://web.archive.org/cdx/search/cdx?url=*.<domain>/*&output=json&fl=original,timestamp,statuscode&collapse=urlkey&limit=2000` |
+| `source` value | `rdap` | `crt.sh` | `wayback_cdx` |
+| Data used | Registrar `fn`; registrant vCard `org` (only if published unredacted); `registration` / `last changed` / `expiration` events; nameserver `ldhName`; `status` | `name_value`, `id`, `not_before`, `issuer_name` (`O=`) | `original`, `timestamp`, `statuscode` |
+| API key | None | None | None |
+| Published rate limit | TODO: not verified | TODO: not verified | TODO: not verified |
+| Timeout / retry | 15 s; 1 retry on network error / 429 / 5xx | 20 s; 2 retries with backoff (2 s, 4 s) | 30 s; 1 retry |
+| 404 | From rdap.org: "Not checked: no RDAP service for this TLD" (not an error). From the registry: the domain is not found | Treated as no data | Treated as no data |
+
+## Safety controls
+- **Redirects:** never followed automatically. A redirect from rdap.org is followed only if it
+  is `https` and points under a registry RDAP base URL listed for that TLD in the IANA bootstrap
+  file, with at most 2 hops.
+- **Personal data (RDAP):** contact names, emails, phone numbers and addresses are never read or
+  stored. Only allowlisted fields are kept, and the raw response is discarded.
+- **crt.sh names:** wildcards, emails, invalid hostnames and names outside the target domain are
+  dropped.
+- **crt.sh contact cap:** at most `history.crtsh_contact_cap` (default 30) new names per scan are
+  passed to the SSL and network modules. The cap is logged.
+- **crt.sh scoring:** a new crt.sh name counts toward subdomain scoring only if the network module
+  sees it resolve now (A/AAAA/CNAME). Names that no longer resolve are shown as historical and are
+  not scored.
+- **Wayback:** only the CDX index is queried; archived pages and live URLs are never fetched.
+  Query-string values are stripped (parameter names are kept), and token- or email-like path
+  segments are replaced with `{redacted}`.
+- **Wayback scoring:** historical sensitive paths are informational and are never scored.
+- **Failures:** a failure in any source never fails the scan. It appears in the Data coverage box
+  as Failed or Not checked.
+
+## Commercial use: verify before charging
+
+> **TODO (owner): verify terms** before including in paid reports for each of:
+> rdap.org; the IANA RDAP bootstrap file; registry RDAP services (per TLD); crt.sh (Sectigo);
+> and the Internet Archive Wayback Machine CDX API.
+
+These terms have not been checked: the terms pages were not fetched while writing this
+document, so nothing here describes what they say.

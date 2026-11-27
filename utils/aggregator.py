@@ -32,6 +32,9 @@ def aggregate(
     ssl,
     target,
     network=None,
+    rdap=None,
+    crtsh=None,
+    wayback=None,
 ) -> dict:
     """
     Merge all module results into a unified findings dict.
@@ -42,7 +45,18 @@ def aggregate(
     # ── Subdomains (merged from subfinder + harvester) ────────
     subfinder_subs  = set(subfinder.get("subdomains", []))
     harvester_hosts = set(harvester.get("hosts", []))
-    all_subdomains  = sorted(subfinder_subs | harvester_hosts)
+
+    # crt.sh names new to this scan count (list/count, used by scoring and
+    # every later step) only if the network module saw them resolve now.
+    # Non-resolving ones are historical; unchecked ones (cap / lookup
+    # failure / network disabled) are listed but never counted.
+    crt_new = [n for n in (crtsh or {}).get("names", []) or []
+               if n not in subfinder_subs | harvester_hosts and n != target]
+    resolution = (network or {}).get("name_resolution", {}) or {}
+    crt_resolving     = sorted(n for n in crt_new if resolution.get(n) is True)
+    crt_not_resolving = sorted(n for n in crt_new if resolution.get(n) is False)
+    crt_unchecked     = sorted(n for n in crt_new if resolution.get(n) is None)
+    all_subdomains  = sorted(subfinder_subs | harvester_hosts | set(crt_resolving))
 
     # ── Emails ────────────────────────────────────────────────
     all_emails = sorted(set(harvester.get("emails", [])))
@@ -120,14 +134,24 @@ def aggregate(
         "dns":          dns.get("status",        "unknown"),
         "ssl":          ssl.get("status",        "unknown"),
         "network":      (network or {}).get("status", "skipped"),
+        "rdap":         (rdap or {}).get("status", "skipped"),
+        "crtsh":        (crtsh or {}).get("status", "skipped"),
+        "wayback":      (wayback or {}).get("status", "skipped"),
     }
 
     findings = {
         "target":          target,
         "module_statuses": module_statuses,
         "subdomains": {
-            "list":  all_subdomains,
+            "list":  all_subdomains,          # verified names: scored
             "count": len(all_subdomains),
+            "display_list": sorted(set(all_subdomains) | set(crt_new)),
+            "sources": {"crt.sh": crt_new},   # names first seen via crt.sh
+            "crtsh": {
+                "resolving":     crt_resolving,      # counted
+                "not_resolving": crt_not_resolving,  # historical, unscored
+                "unchecked":     crt_unchecked,      # not verified, unscored
+            },
         },
         "emails": {
             "list":  all_emails,
@@ -214,7 +238,39 @@ def aggregate(
         "hudsonrock": hudsonrock,
         "dns":        dns,
         "ssl":        ssl,
+        "rdap":       rdap,
+        "crtsh":      crtsh,
+        "wayback":    wayback,
     })
+
+    # ── Domain history (RDAP / crt.sh / Wayback CDX) ─────────
+    _rd, _ct, _wb = rdap or {}, crtsh or {}, wayback or {}
+    findings["domain_history"] = {
+        "rdap": {k: _rd.get(k) for k in (
+            "registrar", "registrant_org", "created", "updated", "expires",
+            "nameservers", "status_flags", "days_to_expiry", "expiry_flag",
+            "rdap_server", "note", "source", "retrieved_at")}
+            | {"status": _rd.get("status", "skipped")},
+        "crtsh": {
+            "names":        _ct.get("names", []) or [],
+            "new_names":    crt_new,
+            "issued_12m":   _ct.get("issued_12m", 0),
+            "issuers_12m":  _ct.get("issuers_12m", {}) or {},
+            "contact_cap":  _ct.get("contact_cap"),
+            "contacted":    _ct.get("contacted", []) or [],
+            "stats":        _ct.get("stats", {}) or {},
+            "source":       _ct.get("source", "crt.sh"),
+            "retrieved_at": _ct.get("retrieved_at"),
+            "status":       _ct.get("status", "skipped"),
+        },
+        "wayback": {
+            "records":      _wb.get("records", []) or [],
+            "stats":        _wb.get("stats", {}) or {},
+            "source":       _wb.get("source", "wayback_cdx"),
+            "retrieved_at": _wb.get("retrieved_at"),
+            "status":       _wb.get("status", "skipped"),
+        },
+    }
 
     # ── Network view (InternetDB / RIPEstat) ─────────────────
     # Merged into exposed_services so the scorer's port/CVE checks fire;
