@@ -107,27 +107,49 @@ def _parse_ahmia(html: str) -> list:
     return results
 
 
+def _norm_domain(d) -> str:
+    d = str(d or "").strip().lower().rstrip(".")
+    return d[4:] if d.startswith("www.") else d
+
+
+def select_personas(config: dict, target: str):
+    """
+    Return (executives, brand_terms) whose `domain` equals the scan target.
+    Entries without a `domain` (or with a different one) are never used, so a
+    persona can't appear in a report for another organisation's domain.
+    brand_terms entries may be {"term": ..., "domain": ...}; bare strings have
+    no domain and are skipped.
+    """
+    personas = (config or {}).get("personas", {}) or {}
+    tgt = _norm_domain(target)
+    execs = [e for e in (personas.get("executives") or [])
+             if isinstance(e, dict) and tgt and _norm_domain(e.get("domain")) == tgt]
+    terms = [str(b.get("term", "")).strip() for b in (personas.get("brand_terms") or [])
+             if isinstance(b, dict) and tgt and _norm_domain(b.get("domain")) == tgt]
+    return execs, [t for t in terms if t]
+
+
 def monitor_personas(config: dict, target: str = "") -> dict:
     """
-    Run dark-web persona & brand monitoring from the config `personas:` block.
+    Run dark-web persona & brand monitoring for personas scoped to `target`.
 
     Args:
         config: full SankofaEye config dict
-        target: scan target domain (for logging/context only)
+        target: scan target domain — only personas whose `domain` matches it
+                are monitored
 
     Returns:
         persona_monitoring dict (see module docstring)
     """
-    personas = (config or {}).get("personas", {}) or {}
-    executives = personas.get("executives", []) or []
-    brand_terms = personas.get("brand_terms", []) or []
+    executives, brand_terms = select_personas(config, target)
     timeout = (config or {}).get("timeouts", {}).get("darkweb", 45)
 
     if not executives and not brand_terms:
-        log.info("[Persona] No personas configured — skipping.")
+        log.info(f"[Persona] No personas configured for {target or '(no target)'} — skipping.")
         return {
             "hits": [], "executives_found": [], "brand_hits": [],
-            "total": 0, "status": "skipped",
+            "total": 0, "status": "skipped", "target": _norm_domain(target),
+            "error": f"no personas configured for {target}",
         }
 
     log.info(
@@ -195,6 +217,7 @@ def monitor_personas(config: dict, target: str = "") -> dict:
         "brand_hits": sorted(brand_found),
         "total": len(hits),
         "status": status,
+        "target": _norm_domain(target),
     }
 
     if hits:

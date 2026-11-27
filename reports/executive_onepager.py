@@ -107,9 +107,9 @@ _PLAIN_ENGLISH = {
         "Your email sender controls exist but are not fully enforced — spoofed emails "
         "can still reach recipients' inboxes.",
 
-    "dkim not configured":
-        "Emails sent from your domain cannot be verified as authentic. "
-        "Attackers can alter email content in transit without detection.",
+    "dkim not detected":
+        "Email signing (DKIM) was not detected on the common settings checked. "
+        "If it is truly absent, emails from your domain cannot be verified as authentic.",
 
     "certificate":
         "One or more security certificates are expired or about to expire. "
@@ -180,19 +180,22 @@ def _risk_context(score: int, rating: str) -> str:
 # ── Drawings ───────────────────────────────────────────────────────────────────
 
 def _gauge(score: int, rating: str) -> Drawing:
-    d  = Drawing(100, 100)
+    # Sized to fit the 26 mm (~73 pt) metrics cell: ring on top, rating label
+    # below the ring so long labels like "CRITICAL" are never clipped.
+    W = H = 70
+    cx, cy, r_out, r_in = W / 2, 41, 27, 19
+    d  = Drawing(W, H)
     rc = RATING_COLOURS.get(rating.lower(), C_MUTED)
     bg = colors.HexColor("#E8E8E8")
-    d.add(Wedge(50, 50, 40, 0, 360, fillColor=bg, strokeColor=None))
-    d.add(Wedge(50, 50, 28, 0, 360, fillColor=C_WHITE, strokeColor=None))
+    d.add(Wedge(cx, cy, r_out, 0, 360, fillColor=bg, strokeColor=None))
     angle = max(score * 3.6, 0.01)
-    d.add(Wedge(50, 50, 40, 90, 90 + angle, fillColor=rc, strokeColor=None))
-    d.add(Wedge(50, 50, 28, 0, 360, fillColor=C_WHITE, strokeColor=None))
-    d.add(String(50, 46, str(score), fontSize=18, fontName="Helvetica-Bold",
+    d.add(Wedge(cx, cy, r_out, 90, 90 + angle, fillColor=rc, strokeColor=None))
+    d.add(Wedge(cx, cy, r_in, 0, 360, fillColor=C_WHITE, strokeColor=None))
+    d.add(String(cx, cy - 1, str(score), fontSize=14, fontName="Helvetica-Bold",
                  fillColor=rc, textAnchor="middle"))
-    d.add(String(50, 32, "/100", fontSize=7, fontName="Helvetica",
+    d.add(String(cx, cy - 10, "/100", fontSize=6, fontName="Helvetica",
                  fillColor=C_MUTED, textAnchor="middle"))
-    d.add(String(50, 20, rating.upper(), fontSize=7, fontName="Helvetica-Bold",
+    d.add(String(cx, 3, rating.upper(), fontSize=7, fontName="Helvetica-Bold",
                  fillColor=rc, textAnchor="middle"))
     return d
 
@@ -350,10 +353,9 @@ def _plain_action(recommendation: str) -> str:
     Strip technical jargon from recommendation text for exec audience.
     Returns a concise plain-English action.
     """
-    # Truncate long recommendations
-    if len(recommendation) > 130:
-        recommendation = recommendation[:128] + "…"
-    return recommendation
+    # Shorten at a sentence or word boundary — never mid-word
+    from utils.text import truncate_words
+    return truncate_words(recommendation, 130)
 
 
 def _build_tracks(findings: list) -> tuple:
@@ -475,10 +477,20 @@ def generate(
     rating = scoring.get("rating", "low")
 
     sub_count   = findings.get("subdomains",           {}).get("count",           0)
-    host_count  = findings.get("exposed_services",     {}).get("total_hosts",     0)
+    # unique public IPs with non-web (not 80/443) services
+    from modules.network_module import exposed_host_stats
+    host_count  = exposed_host_stats(findings.get("exposed_services", {}))[0]
     breach_cnt  = findings.get("credential_exposure",  {}).get("total_breached",  0)
     dw_cnt      = findings.get("dark_web",             {}).get("total_mentions",  0)
     finding_cnt = scoring.get("finding_count", 0)
+
+    # A 0 from a source that failed/was skipped is "n/a", not a clean result.
+    from utils.coverage import get_coverage, count_or_na
+    _cov = get_coverage(findings)
+    sub_count  = count_or_na(sub_count,  _cov, "subfinder", "harvester")
+    host_count = count_or_na(host_count, _cov, "censys", "network")
+    breach_cnt = count_or_na(breach_cnt, _cov, "hibp")
+    dw_cnt     = count_or_na(dw_cnt,     _cov, "darkweb")
 
     def _metric(val, label):
         return [Paragraph(str(val), S["metric_v"]),
@@ -489,7 +501,7 @@ def generate(
     metrics_row = [
         [gauge],
         _metric(sub_count,   "Subdomains\nMapped"),
-        _metric(host_count,  "Exposed\nHosts"),
+        _metric(host_count,  "Exposed Hosts (non-web)"),
         _metric(breach_cnt,  "Breached\nAccounts"),
         _metric(dw_cnt,      "Dark Web\nMentions"),
         _metric(finding_cnt, "Total\nFindings"),
@@ -625,38 +637,50 @@ def generate(
                              color=C_PRIMARY, spaceAfter=3))
 
     dns_sec = findings.get("dns_security", {})
-    try:
-        scorecard = score_email_security(dns_sec)
-        story.append(_scorecard_compact(scorecard))
-        story.append(Spacer(1, 2 * mm))
-        # One plain-English sentence about email security posture
-        if scorecard.grade in ("F", "D"):
-            story.append(Paragraph(
-                "Email authentication controls are critically insufficient. "
-                "Your domain can be impersonated by anyone — no technical skill required.",
-                S["muted"]
-            ))
-        elif scorecard.grade == "C":
-            story.append(Paragraph(
-                "Email security controls are partially in place but not fully enforced. "
-                "Spoofed emails may still reach your staff or customers.",
-                S["muted"]
-            ))
-        elif scorecard.grade == "B":
-            story.append(Paragraph(
-                "Email security is mostly in place. Minor gaps remain that should be "
-                "resolved to reach full protection.",
-                S["muted"]
-            ))
-        else:
-            story.append(Paragraph(
-                "Email authentication meets best practice. "
-                "Domain spoofing risk is well controlled.",
-                S["muted"]
-            ))
-    except Exception as e:
-        log.warning(f"[ExecOnePager] Scorecard skipped: {e}")
-        story.append(Paragraph("Email security data unavailable.", S["muted"]))
+    from modules.dns_module import dns_check_known
+    from utils.coverage import get_coverage, lookup as cov_lookup
+    _dns_cov = cov_lookup(get_coverage(findings), "dns")
+    _unchecked = [k.upper() for k in ("spf", "dmarc", "dkim")
+                  if not dns_check_known(dns_sec.get(k) or {})]
+    if _dns_cov["state"] != "OK" or _unchecked:
+        # A grade built from lookups that never answered would be fiction.
+        reason = (_dns_cov["reason"] if _dns_cov["state"] != "OK"
+                  else f"DNS lookup failed for {', '.join(_unchecked)}")
+        story.append(Paragraph(
+            f"<b>Email security grade: n/a</b>. Not checked: {reason}.", S["body"]))
+    else:
+        try:
+            scorecard = score_email_security(dns_sec)
+            story.append(_scorecard_compact(scorecard))
+            story.append(Spacer(1, 2 * mm))
+            # One plain-English sentence about email security posture
+            if scorecard.grade in ("F", "D"):
+                story.append(Paragraph(
+                    "Email authentication controls are critically insufficient. "
+                    "Your domain can be impersonated by anyone — no technical skill required.",
+                    S["muted"]
+                ))
+            elif scorecard.grade == "C":
+                story.append(Paragraph(
+                    "Email security controls are partially in place but not fully enforced. "
+                    "Spoofed emails may still reach your staff or customers.",
+                    S["muted"]
+                ))
+            elif scorecard.grade == "B":
+                story.append(Paragraph(
+                    "Email security is mostly in place. Minor gaps remain that should be "
+                    "resolved to reach full protection.",
+                    S["muted"]
+                ))
+            else:
+                story.append(Paragraph(
+                    "Email authentication meets best practice. "
+                    "Domain spoofing risk is well controlled.",
+                    S["muted"]
+                ))
+        except Exception as e:
+            log.warning(f"[ExecOnePager] Scorecard skipped: {e}")
+            story.append(Paragraph("Email security data unavailable.", S["muted"]))
 
     story.append(Spacer(1, 3 * mm))
 

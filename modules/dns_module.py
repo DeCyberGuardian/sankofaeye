@@ -7,6 +7,8 @@ and identifies email security misconfigurations.
 No API keys required — pure DNS lookups only.
 """
 
+import time
+
 import dns.resolver
 import dns.exception
 from utils.logger import SankofaLogger
@@ -20,17 +22,61 @@ DKIM_SELECTORS = [
     "mailjet", "sendgrid", "smtp", "mta",
 ]
 
+# Lookup outcomes
+FOUND, NO_RECORD, FAILED = "found", "none", "failed"
+
+LOOKUP_LIFETIME  = 5                    # seconds per attempt
+RETRY_BACKOFF    = (0.5, 1.0)           # two retries on the default resolver
+FALLBACK_SERVERS = ("1.1.1.1", "8.8.8.8")
+NOT_CHECKED_NOTE = "Not checked: DNS lookup failed"
+RESOLVER_DOWN    = "DNS lookup failed (resolver unreachable)"
+
+
+def _resolve_once(name: str, rtype: str, nameserver: str = None):
+    if nameserver:
+        r = dns.resolver.Resolver(configure=False)
+        r.nameservers = [nameserver]
+        return r.resolve(name, rtype, lifetime=LOOKUP_LIFETIME)
+    return dns.resolver.resolve(name, rtype, lifetime=LOOKUP_LIFETIME)
+
+
+def lookup(name: str, rtype: str) -> tuple:
+    """
+    Resolve with three distinct outcomes:
+      (FOUND, [records])   — answer received
+      (NO_RECORD, [])      — authoritative "no record" (NXDOMAIN / NoAnswer)
+      (FAILED, [])         — timeout / SERVFAIL / NoNameservers / other error,
+                             after 2 retries (backoff) and 2 fallback resolvers
+    """
+    attempts = [None, None, None] + list(FALLBACK_SERVERS)
+    for i, ns in enumerate(attempts):
+        try:
+            return FOUND, [str(r) for r in _resolve_once(name, rtype, ns)]
+        except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer):
+            return NO_RECORD, []
+        except Exception as e:   # Timeout, NoNameservers (SERVFAIL), network errors
+            log.debug(f"[DNS] {rtype} {name} attempt {i + 1} via "
+                      f"{ns or 'system resolver'} failed: {type(e).__name__}")
+            if i < len(RETRY_BACKOFF):
+                time.sleep(RETRY_BACKOFF[i])
+    log.warning(f"[DNS] {rtype} lookup for {name} failed on all resolvers")
+    return FAILED, []
+
 
 def query_dns(domain: str, record_type: str) -> list:
-    """Safe DNS query — returns list of record strings or empty list."""
-    try:
-        answers = dns.resolver.resolve(domain, record_type, lifetime=10)
-        return [str(r) for r in answers]
-    except (dns.resolver.NXDOMAIN, dns.resolver.NoAnswer,
-            dns.resolver.NoNameservers, dns.exception.Timeout):
-        return []
-    except Exception:
-        return []
+    """Backward-compatible wrapper: record strings, [] for no-record OR failure."""
+    return lookup(domain, record_type)[1]
+
+
+def dns_check_known(check: dict) -> bool:
+    """True when a check (spf/dmarc/dkim/mx) actually ran and got an answer."""
+    return bool(check) and check.get("status", "ok") != "unknown"
+
+
+def _unknown(base: dict) -> dict:
+    """Check result for a failed lookup: neither present nor missing."""
+    base.update({"status": "unknown", "note": NOT_CHECKED_NOTE})
+    return base
 
 
 def check_spf(domain: str) -> dict:
@@ -41,9 +87,13 @@ def check_spf(domain: str) -> dict:
         "valid":    False,
         "issues":   [],
         "strength": "none",
+        "status":   "ok",
     }
 
-    txt_records = query_dns(domain, "TXT")
+    outcome, txt_records = lookup(domain, "TXT")
+    if outcome == FAILED:
+        result["strength"] = "unknown"
+        return _unknown(result)
     spf_records = [r for r in txt_records if "v=spf1" in r.lower()]
 
     if not spf_records:
@@ -87,9 +137,13 @@ def check_dmarc(domain: str) -> dict:
         "pct":     100,
         "rua":     None,
         "issues":  [],
+        "status":  "ok",
     }
 
-    records = query_dns(f"_dmarc.{domain}", "TXT")
+    outcome, records = lookup(f"_dmarc.{domain}", "TXT")
+    if outcome == FAILED:
+        result["policy"] = "unknown"
+        return _unknown(result)
     dmarc_records = [r for r in records if "v=dmarc1" in r.lower()]
 
     if not dmarc_records:
@@ -135,10 +189,16 @@ def check_dkim(domain: str) -> dict:
         "found_selectors": [],
         "present":         False,
         "issues":          [],
+        "status":          "ok",
     }
 
+    failed = 0
     for selector in DKIM_SELECTORS:
-        records = query_dns(f"{selector}._domainkey.{domain}", "TXT")
+        outcome, records = lookup(f"{selector}._domainkey.{domain}", "TXT")
+        if outcome == FAILED:
+            failed += 1
+            if failed >= 2 and not result["present"]:
+                break   # resolver is struggling; result will be "unknown" anyway
         if records:
             for r in records:
                 if "v=dkim1" in r.lower() or "p=" in r.lower():
@@ -149,10 +209,36 @@ def check_dkim(domain: str) -> dict:
                     result["present"] = True
                     break
 
+    # Can't call DKIM "not detected" if some selector lookups never got an answer
+    if not result["present"] and failed:
+        result["selector_lookups_failed"] = failed
+        return _unknown(result)
+
     if not result["present"]:
-        result["issues"].append("No DKIM records found on common selectors — emails lack cryptographic signing.")
+        result["issues"].append(
+            "DKIM not detected on common selectors — custom selectors were not tested, "
+            "so DKIM may still be configured."
+        )
 
     return result
+
+
+# Hosted mailbox providers: mail is not run on the target's own servers.
+HOSTED_MAIL_PROVIDERS = {
+    "Google Workspace", "Microsoft 365", "Zoho Mail", "Fastmail", "Proton Mail",
+    "Rackspace Email", "GoDaddy Email (secureserver)", "Yandex 360",
+    "iCloud Mail", "Titan Email",
+}
+# Inbound filtering gateways: the mailbox behind them may still be self-hosted.
+MAIL_GATEWAYS = {"Mimecast", "Proofpoint"}
+
+
+def is_hosted_mail(mx: dict) -> bool:
+    """True when MX points at a hosted mailbox provider (works on old JSON too)."""
+    mx = mx or {}
+    if "hosted_provider" in mx:
+        return bool(mx["hosted_provider"])
+    return mx.get("provider") in HOSTED_MAIL_PROVIDERS
 
 
 def check_mx(domain: str) -> dict:
@@ -161,10 +247,15 @@ def check_mx(domain: str) -> dict:
         "records":      [],
         "provider":     "unknown",
         "self_hosted":  False,
+        "hosted_provider": False,
+        "gateway":      False,
         "issues":       [],
+        "status":       "ok",
     }
 
-    mx_records = query_dns(domain, "MX")
+    outcome, mx_records = lookup(domain, "MX")
+    if outcome == FAILED:
+        return _unknown(result)
     if not mx_records:
         result["issues"].append("No MX records found — domain may not receive email.")
         return result
@@ -177,6 +268,22 @@ def check_mx(domain: str) -> dict:
         result["provider"] = "Google Workspace"
     elif "outlook" in mx_str or "protection.outlook" in mx_str or "mail.protection" in mx_str:
         result["provider"] = "Microsoft 365"
+    elif "zoho." in mx_str:
+        result["provider"] = "Zoho Mail"
+    elif "messagingengine" in mx_str:
+        result["provider"] = "Fastmail"
+    elif "protonmail" in mx_str or "proton.me" in mx_str:
+        result["provider"] = "Proton Mail"
+    elif "emailsrvr" in mx_str:
+        result["provider"] = "Rackspace Email"
+    elif "secureserver" in mx_str:
+        result["provider"] = "GoDaddy Email (secureserver)"
+    elif "yandex" in mx_str:
+        result["provider"] = "Yandex 360"
+    elif "icloud" in mx_str or "mail.me.com" in mx_str:
+        result["provider"] = "iCloud Mail"
+    elif "titan.email" in mx_str:
+        result["provider"] = "Titan Email"
     elif "mimecast" in mx_str:
         result["provider"] = "Mimecast"
     elif "proofpoint" in mx_str:
@@ -195,6 +302,8 @@ def check_mx(domain: str) -> dict:
             "self-hosted servers require careful security hardening."
         )
 
+    result["hosted_provider"] = result["provider"] in HOSTED_MAIL_PROVIDERS
+    result["gateway"]         = result["provider"] in MAIL_GATEWAYS
     return result
 
 
@@ -204,9 +313,12 @@ def check_ns(domain: str) -> dict:
         "records":  [],
         "provider": "unknown",
         "issues":   [],
+        "status":   "ok",
     }
 
-    ns_records = query_dns(domain, "NS")
+    outcome, ns_records = lookup(domain, "NS")
+    if outcome == FAILED:
+        return _unknown(result)
     if not ns_records:
         result["issues"].append("No NS records resolved — DNS may be misconfigured.")
         return result
@@ -250,6 +362,16 @@ def run(domain: str, timeout: int = 30) -> dict:
 
     log.info(f"[DNS] Running passive DNS security checks for {domain}...")
 
+    # Probe: if neither SOA nor NS gets ANY answer (found or authoritative
+    # no-record), every lookup is failing. Mark the whole module Failed and
+    # skip all checks so nothing is reported as "missing".
+    soa_outcome, _ = lookup(domain, "SOA")
+    if soa_outcome == FAILED and lookup(domain, "NS")[0] == FAILED:
+        result["status"] = "error"
+        result["error"]  = RESOLVER_DOWN
+        log.error(f"[DNS] {RESOLVER_DOWN} — skipping SPF/DMARC/DKIM/MX/NS checks")
+        return result
+
     try:
         result["spf"]   = check_spf(domain)
         result["dmarc"] = check_dmarc(domain)
@@ -266,6 +388,11 @@ def run(domain: str, timeout: int = 30) -> dict:
             result["ns"]["issues"]
         )
         result["issues"] = all_issues
+        result["unknown_checks"] = [k for k in ("spf", "dmarc", "dkim", "mx", "ns")
+                                    if result[k].get("status") == "unknown"]
+        if result["unknown_checks"]:
+            log.warning(f"[DNS] Lookup failed (not checked): "
+                        f"{', '.join(result['unknown_checks'])}")
 
         log.info(
             f"[DNS] SPF: {result['spf'].get('strength','none')} | "

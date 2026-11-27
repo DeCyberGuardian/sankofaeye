@@ -236,20 +236,26 @@ def _extract_check_flags(findings: dict, scoring: dict) -> set:
     tech = findings.get("tech_fingerprint", {})
 
     # Email security
+    # Unknown (lookup failed / DNS not run) is neither present nor missing
+    from modules.dns_module import dns_check_known
     spf = dns.get("spf", {})
-    if not spf.get("present"):
+    if not dns_check_known(spf):
+        pass
+    elif not spf.get("present"):
         flags.add("spf_missing")
     elif spf.get("strength") == "weak":
         flags.add("spf_weak")
 
     dmarc = dns.get("dmarc", {})
-    if not dmarc.get("present"):
+    if not dns_check_known(dmarc):
+        pass
+    elif not dmarc.get("present"):
         flags.add("dmarc_missing")
     elif dmarc.get("policy") in ("none", "quarantine"):
         flags.add("dmarc_not_enforced")
 
     dkim = dns.get("dkim", {})
-    if not dkim.get("present"):
+    if dns_check_known(dkim) and not dkim.get("present"):
         flags.add("dkim_missing")
 
     # TLS

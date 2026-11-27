@@ -304,6 +304,22 @@ def run(domain: str, subdomains: list = None, timeout: int = 8,
     return result
 
 
+WEB_PORTS = {80, 443}
+
+
+def exposed_host_stats(exposed: dict) -> tuple:
+    """
+    (unique public IPs, unique ip:port services) counting only non-web ports.
+    Ports 80/443 are expected on any web host and are not "exposed services".
+    """
+    services = {
+        (h.get("ip"), h.get("port"))
+        for h in (exposed or {}).get("hosts", []) or []
+        if h.get("ip") and h.get("port") not in WEB_PORTS
+    }
+    return len({ip for ip, _ in services}), len(services)
+
+
 def merge_exposed_services(exposed: dict, network: dict) -> dict:
     """
     Merge network-module ports/CVEs into an exposed_services dict without
@@ -355,5 +371,5 @@ def merge_exposed_services(exposed: dict, network: dict) -> dict:
     exposed["open_ports"]      = sorted(ports)
     exposed["high_risk_ports"] = risky
     exposed["cves"]            = cves
-    exposed["total_hosts"]     = len(hosts)
+    exposed["total_hosts"], exposed["total_services"] = exposed_host_stats(exposed)
     return exposed

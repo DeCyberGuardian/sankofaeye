@@ -168,7 +168,8 @@ def test_merge_exposed_services_dedupes_and_tags():
     assert [(r["ip"], r["port"]) for r in merged["high_risk_ports"]] == [("1.2.3.4", 22), ("1.2.3.4", 3389)]
     assert merged["high_risk_ports"][1]["source"] == "network"
     assert "source" not in merged["high_risk_ports"][0]
-    assert merged["total_hosts"] == 2
+    assert merged["total_hosts"] == 1        # unique IPs (non-web ports)
+    assert merged["total_services"] == 2     # 22 and 3389 on 1.2.3.4
     assert merged["network_contributed"] == {"source": "network", "cves": ["CVE-2"],
                                              "open_ports": [3389]}
 

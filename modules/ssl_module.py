@@ -21,8 +21,23 @@ log = SankofaLogger("ssl")
 EXPIRY_CRITICAL_DAYS = 14
 EXPIRY_WARNING_DAYS  = 30
 
-# Weak protocols to flag
+# Weak protocols to flag (exact names as returned by SSLSocket.version()).
+# Note: Python's default context will not negotiate below TLS 1.2, so this
+# only records what was negotiated — no downgrade testing is performed.
 WEAK_PROTOCOLS = {"SSLv2", "SSLv3", "TLSv1", "TLSv1.1"}
+
+# Issuers that auto-renew at ~30 days left: 15–30 days is informational.
+AUTO_RENEW_ISSUERS = ("let's encrypt",)
+
+
+def is_weak_protocol(protocol: str) -> bool:
+    """Exact membership — 'TLSv1' must not match 'TLSv1.2' / 'TLSv1.3'."""
+    return (protocol or "") in WEAK_PROTOCOLS
+
+
+def is_auto_renew_issuer(cert_data: dict) -> bool:
+    blob = f"{cert_data.get('issuer_org', '')} {cert_data.get('issuer', '')}".lower()
+    return any(k in blob for k in AUTO_RENEW_ISSUERS)
 
 
 def get_certificate(hostname: str, port: int = 443, timeout: int = 8) -> dict:
@@ -37,6 +52,7 @@ def get_certificate(hostname: str, port: int = 443, timeout: int = 8) -> dict:
         "has_ssl":         False,
         "subject":         "",
         "issuer":          "",
+        "issuer_org":      "",
         "issued_date":     "",
         "expiry_date":     "",
         "days_remaining":  None,
@@ -65,7 +81,7 @@ def get_certificate(hostname: str, port: int = 443, timeout: int = 8) -> dict:
             result["protocol"]  = ssock.version() or ""
 
             # Check for weak protocol
-            if any(w in result["protocol"] for w in WEAK_PROTOCOLS):
+            if is_weak_protocol(result["protocol"]):
                 result["weak_protocol"] = True
                 result["issues"].append(
                     f"Weak protocol in use: {result['protocol']} — "
@@ -93,6 +109,12 @@ def get_certificate(hostname: str, port: int = 443, timeout: int = 8) -> dict:
             )[0].value
         except Exception:
             result["issuer"] = str(cert.issuer)
+        try:
+            result["issuer_org"] = cert.issuer.get_attributes_for_oid(
+                x509.NameOID.ORGANIZATION_NAME
+            )[0].value
+        except Exception:
+            result["issuer_org"] = ""
 
         # Dates
         not_before = cert.not_valid_before_utc if hasattr(cert, "not_valid_before_utc") \
@@ -140,6 +162,12 @@ def get_certificate(hostname: str, port: int = 443, timeout: int = 8) -> dict:
                 f"({result['expiry_date']}) — CRITICAL: imminent service disruption"
             )
 
+        elif result["days_remaining"] <= EXPIRY_WARNING_DAYS and is_auto_renew_issuer(result):
+            result["issues"].append(
+                f"Informational: certificate expires in {result['days_remaining']} days "
+                f"({result['expiry_date']}); issuer auto-renews at ~30 days"
+            )
+
         elif result["days_remaining"] <= EXPIRY_WARNING_DAYS:
             result["issues"].append(
                 f"Certificate expires in {result['days_remaining']} days "
@@ -179,6 +207,7 @@ def run(domain: str, subdomains: list = None, timeout: int = 30) -> dict:
         "certificates":     [],
         "expired":          [],
         "expiring_soon":    [],
+        "expiring_autorenew": [],   # 15–30d on auto-renewing issuer: informational, not scored
         "self_signed":      [],
         "weak_protocol":    [],
         "unreachable_https": [],
@@ -226,12 +255,18 @@ def run(domain: str, subdomains: list = None, timeout: int = 30) -> dict:
                     result["expired"].append(cert_data["hostname"])
 
                 elif cert_data.get("days_remaining") is not None:
-                    if cert_data["days_remaining"] <= EXPIRY_WARNING_DAYS:
-                        result["expiring_soon"].append({
+                    days = cert_data["days_remaining"]
+                    if days <= EXPIRY_WARNING_DAYS:
+                        entry = {
                             "hostname":       cert_data["hostname"],
-                            "days_remaining": cert_data["days_remaining"],
+                            "days_remaining": days,
                             "expiry_date":    cert_data["expiry_date"],
-                        })
+                        }
+                        if days > EXPIRY_CRITICAL_DAYS and is_auto_renew_issuer(cert_data):
+                            entry["issuer"] = cert_data.get("issuer_org") or cert_data.get("issuer", "")
+                            result["expiring_autorenew"].append(entry)
+                        else:
+                            result["expiring_soon"].append(entry)
 
                 if cert_data.get("is_self_signed"):
                     result["self_signed"].append(cert_data["hostname"])

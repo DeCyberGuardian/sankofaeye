@@ -64,6 +64,88 @@ def _detect_sector(target: str, findings: dict) -> list:
     return list(set(sectors)) if sectors else ["General"]
 
 
+_EBANKING_TOKENS = ("swift", "papss", "ebank", "e-bank", "ibank", "internetbanking",
+                    "onlinebanking", "netbanking", "rtgs")
+_MAIL_PREFIXES   = {"mail", "webmail", "imap", "smtp", "mx", "email"}
+_DEFACE_PREFIXES = {"admin", "cms", "wp", "wordpress", "cpanel", "portal", "backend"}
+_REMOTE_PORTS    = {22, 3389, 445, 5900}
+
+
+def finding_signals(findings: dict) -> dict:
+    """
+    Evidence signals derived from this scan's findings.
+    Returns {signal: human-readable evidence}. A signal is present only when
+    the data that supports it was actually observed.
+    """
+    sig = {}
+    subs = [s.lower() for s in findings.get("subdomains", {}).get("list", []) or []]
+
+    ebank = [s for s in subs if any(t in s for t in _EBANKING_TOKENS)]
+    if ebank:
+        sig["swift_ebanking_subdomain"] = f"SWIFT/e-banking subdomain: {', '.join(ebank[:3])}"
+
+    momo = (findings.get("momo_exposure", {}) or {}).get("exposed_services") or []
+    if momo:
+        sig["momo_exposure"] = f"{len(momo)} mobile-money service pattern(s) exposed"
+
+    dns_sec = findings.get("dns_security", {}) or {}
+    mx = dns_sec.get("mx", {}) or {}
+    mail_subs = sorted({s.split(".")[0] for s in subs} & _MAIL_PREFIXES)
+    if mail_subs and mx.get("records"):
+        try:
+            from modules.dns_module import is_hosted_mail
+            hosted = is_hosted_mail(mx)
+        except Exception:
+            hosted = False
+        if not hosted:
+            sig["mail_exposure"] = (f"Mail subdomains ({', '.join(mail_subs)}) with MX "
+                                    f"{mx.get('provider', 'not a hosted provider')}")
+
+    dmarc = dns_sec.get("dmarc", {}) or {}
+    from modules.dns_module import dns_check_known
+    if dns_check_known(dmarc) and (not dmarc.get("present") or dmarc.get("policy") == "none"):
+        sig["weak_dmarc"] = ("No DMARC record" if not dmarc.get("present")
+                             else "DMARC policy p=none")
+
+    look = (findings.get("phishing_intel", {}) or {}).get("lookalike_domains") or []
+    if look:
+        sig["lookalike_domains"] = f"{len(look)} lookalike domain(s) detected"
+
+    exposed = findings.get("exposed_services", {}) or {}
+    remote = sorted(set(exposed.get("open_ports", []) or []) & _REMOTE_PORTS)
+    if remote:
+        sig["remote_access_exposed"] = f"Remote-access port(s) exposed: {remote}"
+    if exposed.get("cves"):
+        sig["known_cves"] = f"{len(exposed['cves'])} known CVE(s) on exposed services"
+
+    cred = (findings.get("credential_exposure", {}) or {}).get("total_breached", 0)
+    info = (findings.get("infostealer_exposure", {}) or {})
+    stolen = info.get("total_employees", 0) + info.get("total_users", 0)
+    if cred or stolen:
+        sig["credential_exposure"] = f"{cred} breached account(s), {stolen} infostealer hit(s)"
+
+    tech = (findings.get("tech_fingerprint", {}) or {}).get("high_risk_tech") or []
+    deface = [s for s in subs if s.split(".")[0] in _DEFACE_PREFIXES]
+    if tech or deface:
+        parts = []
+        if tech:
+            parts.append(f"high-risk tech: {', '.join(tech[:3])}")
+        if deface:
+            parts.append(f"admin/CMS subdomain(s): {', '.join(deface[:3])}")
+        sig["web_defacement_surface"] = "; ".join(parts)
+
+    return sig
+
+
+def is_client_reportable(actor: dict) -> tuple:
+    """(ok, reason): an actor is shown only with source_url, source_date and source_verified."""
+    missing = [k for k in ("source_url", "source_date") if not str(actor.get(k) or "").strip()]
+    reasons = ["missing " + "/".join(missing)] if missing else []
+    if actor.get("source_verified") is not True:
+        reasons.append("unverified")
+    return (not reasons), ", ".join(reasons)
+
+
 def _sector_key_to_vocab(sector_key: str) -> list:
     """
     Map a SankofaEye sector key (from utils.sector) to the threat-DB's own
@@ -131,7 +213,7 @@ def cross_reference(target: str, findings: dict, sector_key: str = None) -> dict
     _COMMERCIAL_RELEVANT_TTPS = ("phishing", "impersonation", "brand",
                                  "spoof", "social engineering", "opportunistic")
 
-    def _actor_card(actor, relevance):
+    def _actor_card(actor, relevance, evidence):
         return {
             "id":             actor["id"],
             "name":           actor["name"],
@@ -141,7 +223,15 @@ def cross_reference(target: str, findings: dict, sector_key: str = None) -> dict
             "primary_ttps":   actor["primary_ttps"],
             "ghana_notes":    actor.get("ghana_notes", ""),
             "malware":        actor.get("indicators", {}).get("malware", []),
+            "evidence":       evidence,
+            "source_url":     actor.get("source_url", ""),
+            "source_date":    actor.get("source_date", ""),
+            "confidence":     actor.get("confidence", ""),
         }
+
+    signals = finding_signals(findings)
+    result["signals"] = sorted(signals)
+    result["omitted_actors"] = []
 
     def _commercial_fit(actor, sector_match) -> bool:
         if sector_match:
@@ -177,8 +267,30 @@ def cross_reference(target: str, findings: dict, sector_key: str = None) -> dict
             elif relevance == "MEDIUM" and sector_match and country_match:
                 include = True
 
-        if include:
-            result["relevant_actors"].append(_actor_card(actor, relevance))
+        if not include:
+            continue
+
+        # Relevance must be supported by this scan's findings, not only the
+        # sector label: at least one of the actor's signals has to fire.
+        evidence = [signals[s] for s in actor.get("relevance_signals", []) if s in signals]
+        if not evidence:
+            continue
+
+        # Client reports carry only actors with a verified, dated source.
+        ok, why = is_client_reportable(actor)
+        if not ok:
+            result["omitted_actors"].append({"id": actor["id"], "name": actor["name"],
+                                             "reason": why})
+            continue
+
+        result["relevant_actors"].append(_actor_card(actor, relevance, evidence))
+
+    if result["omitted_actors"]:
+        log.info(
+            f"[WA ThreatDB] Omitted {len(result['omitted_actors'])} actor(s) from client "
+            "report: " + "; ".join(f"{o['name']} ({o['reason']})"
+                                   for o in result["omitted_actors"])
+        )
 
     # Sort by relevance
     relevance_order = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
@@ -241,19 +353,19 @@ def cross_reference(target: str, findings: dict, sector_key: str = None) -> dict
                 "groups operating in this region."
             )
         result["risk_context"] = (
-            f"Based on the target domain and detected sector ({sector_str}), "
-            f"AfriWealth CI's West Africa threat intelligence identifies "
-            f"{len(result['relevant_actors'])} threat actor(s) with known "
-            f"targeting interest in this profile: "
+            f"Based on this scan's findings and the detected sector ({sector_str}), "
+            f"AfriWealth CI's West Africa threat intelligence lists "
+            f"{len(result['relevant_actors'])} threat actor(s) whose known methods "
+            f"match exposures observed in this scan: "
             f"{', '.join(actor_names)}{'...' if len(result['relevant_actors']) > 3 else ''}. "
             f"There are {incident_cnt} historical incident(s) relevant to this sector "
             f"in the Ghana/West Africa threat landscape. " + closing
         )
     else:
         result["risk_context"] = (
-            f"No specific threat actors from the AfriWealth CI West Africa database "
-            f"were matched to this target's profile ({sector_str}). "
-            f"General hygiene recommendations apply."
+            f"No threat actor with a verified, dated source in the AfriWealth CI "
+            f"West Africa database is supported by this scan's findings "
+            f"({sector_str}). General hygiene recommendations apply."
         )
 
     log.info(

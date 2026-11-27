@@ -21,6 +21,13 @@ from reportlab.graphics import renderPDF
 from reportlab.lib.enums import TA_LEFT, TA_CENTER, TA_RIGHT
 from utils.logger import SankofaLogger
 from utils.email_scorer import score_email_security
+from utils.coverage import (
+    checked as cov_checked, not_checked_text, get_coverage, count_or_na,
+    coverage_note,
+)
+from utils.text import truncate_words
+from modules.network_module import exposed_host_stats
+from xml.sax.saxutils import escape as xml_escape
 
 # Correctly integrated modular attack path utils
 from utils.attack_path import build_attack_path, get_killchain_flowable
@@ -54,6 +61,32 @@ SEVERITY_COLOURS = {
 
 PAGE_W, PAGE_H = A4
 MARGIN = 20 * mm
+
+COVERAGE_COLOURS = {"OK": "#388E3C", "Failed": "#D32F2F", "Skipped": "#757575"}
+
+
+def build_coverage_box(coverage: list, S: dict) -> Table:
+    """'Data coverage' box: each source as OK / Failed / Skipped + short reason."""
+    rows = [[Paragraph("<b>Data coverage</b>", S["Body"]),
+             Paragraph("<b>Status</b>", S["Body"]),
+             Paragraph("<b>Note</b>", S["Body"])]]
+    for c in coverage:
+        col = COVERAGE_COLOURS.get(c["state"], "#757575")
+        note = coverage_note(c)
+        rows.append([Paragraph(c["label"], S["Small"]),
+                     Paragraph(f"<font color='{col}'><b>{c['state']}</b></font>", S["Small"]),
+                     Paragraph(note, S["Small"])])
+    t = Table(rows, colWidths=[50*mm, 20*mm, PAGE_W - 2*MARGIN - 70*mm])
+    t.setStyle(TableStyle([
+        ("BACKGROUND",    (0, 0), (-1, 0), C_BG_LIGHT),
+        ("BOX",           (0, 0), (-1, -1), 0.5, C_PRIMARY),
+        ("INNERGRID",     (0, 0), (-1, -1), 0.25, C_BORDER),
+        ("TOPPADDING",    (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("LEFTPADDING",   (0, 0), (-1, -1), 6),
+        ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
+    ]))
+    return t
 
 
 def build_styles():
@@ -351,20 +384,44 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
     sub_count    = findings["subdomains"]["count"]
     email_count  = findings["emails"]["count"]
     breach_count = findings["credential_exposure"]["total_breached"]
-    host_count   = findings["exposed_services"]["total_hosts"]
+    # Unique public IPs with non-web (not 80/443) services; recomputed so
+    # older JSON (ip:port counts) is reported correctly too.
+    host_count   = exposed_host_stats(findings["exposed_services"])[0]
     dw_count     = findings["dark_web"]["total_mentions"]
+    cve_count    = len(findings["exposed_services"]["cves"])
+
+    # A 0 from a source that failed/was skipped is shown as "n/a", not clean.
+    coverage = get_coverage(findings)
+    sub_txt    = count_or_na(sub_count,    coverage, "subfinder", "harvester")
+    email_txt  = count_or_na(email_count,  coverage, "harvester")
+    host_txt   = count_or_na(host_count,   coverage, "censys", "network")
+    breach_txt = count_or_na(breach_count, coverage, "hibp")
+    dw_txt     = count_or_na(dw_count,     coverage, "darkweb")
+    cve_txt    = count_or_na(cve_count,    coverage, "censys", "network")
+
+    ok_sources = [c["label"] for c in coverage if c["state"] == "OK"]
+    sources_txt = ", ".join(ok_sources) if ok_sources else "none"
+
+    dw_line = (f"Dark web monitoring returned <b>{dw_count} mention(s)</b> of the target domain."
+               if cov_checked(coverage, "darkweb") or dw_count
+               else f"Dark web monitoring: {not_checked_text(coverage, 'darkweb')}.")
+    na_notes = [t for t in (
+        not_checked_text(coverage, "hibp") if breach_txt == "n/a" else "",
+        not_checked_text(coverage, "censys", "network") if host_txt == "n/a" else "",
+    ) if t]
 
     for line in [
         f"SankofaEye conducted a passive reconnaissance assessment of <b>{target}</b> on "
-        f"{datetime.now().strftime('%d %B %Y')}. The scan leveraged open-source intelligence "
-        f"(OSINT) sources including Subfinder, theHarvester, Shodan, Have I Been Pwned, "
-        f"VirusTotal, URLScan.io, and dark web indexed search. No active exploitation was performed.",
+        f"{datetime.now().strftime('%d %B %Y')}. Open-source intelligence (OSINT) sources "
+        f"that returned data for this scan: {sources_txt}. "
+        f"No active exploitation was performed. See <b>Data coverage</b> below for "
+        f"sources that could not be checked.",
         "",
-        f"The assessment identified <b>{sub_count} subdomains</b>, "
-        f"<b>{email_count} email addresses</b>, "
-        f"<b>{host_count} internet-facing hosts</b>, and "
-        f"<b>{breach_count} breached account(s)</b>. "
-        f"Dark web monitoring returned <b>{dw_count} mention(s)</b> of the target domain.",
+        f"The assessment identified <b>{sub_txt} subdomains</b>, "
+        f"<b>{email_txt} email addresses</b>, "
+        f"<b>{host_txt} internet-facing host(s) with non-web services exposed</b>, and "
+        f"<b>{breach_txt} breached account(s)</b>. " + dw_line,
+        " ".join(n + "." for n in na_notes),
         "",
         f"The overall exposure risk is rated "
         f"<b>{scoring['rating'].upper()} ({scoring['score']}/100)</b>. "
@@ -375,14 +432,13 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
     story.append(Spacer(1, 4*mm))
 
     stats_data = [
-        [Paragraph(f"<b>{sub_count}</b>", S["Section_H"]),
-         Paragraph(f"<b>{host_count}</b>", S["Section_H"]),
-         Paragraph(f"<b>{breach_count}</b>", S["Section_H"]),
-         Paragraph(f"<b>{dw_count}</b>", S["Section_H"]),
-         Paragraph(f"<b>{len(findings['exposed_services']['cves'])}</b>",
-                   S["Section_H"])],
+        [Paragraph(f"<b>{sub_txt}</b>", S["Section_H"]),
+         Paragraph(f"<b>{host_txt}</b>", S["Section_H"]),
+         Paragraph(f"<b>{breach_txt}</b>", S["Section_H"]),
+         Paragraph(f"<b>{dw_txt}</b>", S["Section_H"]),
+         Paragraph(f"<b>{cve_txt}</b>", S["Section_H"])],
         [Paragraph("Subdomains",       S["Small"]),
-         Paragraph("Exposed Hosts",    S["Small"]),
+         Paragraph("Exposed Hosts (non-web)", S["Small"]),
          Paragraph("Breached Accounts",S["Small"]),
          Paragraph("Dark Web Mentions",S["Small"]),
          Paragraph("CVEs Detected",    S["Small"])],
@@ -400,6 +456,9 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
         ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
     ]))
     story.append(stats_table)
+    story.append(Spacer(1, 4*mm))
+    if coverage:
+        story.append(build_coverage_box(coverage, S))
     story.append(Spacer(1, 6*mm))
 
     # ── VISUAL ATTACK PATH INJECTION ──────────────────────────
@@ -505,6 +564,29 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
             [finding_table, detail_table] + scenario_elements + [Spacer(1, 6*mm)]
         ))
 
+    # ── Informational notes (unscored, no attack scenario) ────
+    notes = scoring.get("notes") or []
+    if notes:
+        story.append(Paragraph("Informational Notes (not scored)", S["Body_Bold"]))
+        story.append(Spacer(1, 2*mm))
+        note_rows = [[Paragraph(severity_badge("informational"),
+                                ParagraphStyle("nb", fontName="Helvetica-Bold",
+                                               fontSize=8, textColor=C_WHITE)),
+                      Paragraph(xml_escape(n.get("detail", "")), S["Body"])]
+                     for n in notes]
+        nt = Table(note_rows, colWidths=[22*mm, PAGE_W - 2*MARGIN - 22*mm])
+        nt.setStyle(TableStyle([
+            ("BACKGROUND",    (0, 0), (0, -1), C_INFO),
+            ("BOX",           (0, 0), (-1, -1), 0.5, C_INFO),
+            ("INNERGRID",     (0, 0), (-1, -1), 0.25, C_BORDER),
+            ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
+            ("ALIGN",         (0, 0), (0, -1), "CENTER"),
+            ("TOPPADDING",    (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ("LEFTPADDING",   (0, 0), (-1, -1), 8),
+        ]))
+        story.append(nt)
+
     story.append(PageBreak())
 
     # ── MOBILE MONEY EXPOSURE ────────────────────────────────
@@ -567,8 +649,8 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
         story.append(Paragraph(
             f"<b>Public IPs:</b> {len(net_records)}  |  "
             f"<b>On shared/budget hosting:</b> {shared_n}  |  "
-            "Passive: DNS resolution plus third-party datasets only; "
-            "no connections were made to the target's servers.",
+            "This module made no connections to the target; "
+            "the SSL module connects on port 443.",
             S["Body"]
         ))
         story.append(Spacer(1, 3*mm))
@@ -625,6 +707,34 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
             f"Data: Shodan InternetDB, RIPEstat. Retrieved {retrieved}.", S["Body"]))
         story.append(Spacer(1, 4*mm))
         story.append(PageBreak())
+
+    # ── SSL/TLS CERTIFICATE NOTES ─────────────────────────────
+    ssl_c = findings.get("ssl_certificates", {}) or {}
+    ssl_cov = [c for c in coverage if c.get("key") == "ssl"]
+    if ssl_c.get("total_checked") or (ssl_cov and ssl_cov[0]["state"] != "OK"):
+        story.append(Paragraph("SSL/TLS Certificates", S["Section_H"]))
+        story.append(HRFlowable(width="100%", thickness=1, color=C_PRIMARY, spaceAfter=6))
+        if cov_checked(coverage, "ssl"):
+            story.append(Paragraph(
+                f"<b>Hosts checked:</b> {ssl_c.get('total_checked', 0)}  |  "
+                f"<b>Expired:</b> {len(ssl_c.get('expired', []))}  |  "
+                f"<b>Expiring within 30 days:</b> {len(ssl_c.get('expiring_soon', []))}  |  "
+                f"<b>Self-signed:</b> {len(ssl_c.get('self_signed', []))}", S["Body"]))
+            autorenew = ssl_c.get("expiring_autorenew", []) or []
+            if autorenew:
+                names = ", ".join(f"{a['hostname']} ({a['days_remaining']}d)"
+                                  for a in autorenew[:8])
+                story.append(Paragraph(
+                    f"<b>Informational (not scored):</b> {names}. These certificates are "
+                    "issued by Let's Encrypt, which renews automatically at about 30 days "
+                    "before expiry.", S["Body"]))
+        else:
+            story.append(Paragraph(not_checked_text(coverage, "ssl") + ".", S["Body"]))
+        story.append(Spacer(1, 2*mm))
+        story.append(Paragraph(
+            "Protocol is recorded as negotiated by a modern client (TLS 1.2 minimum). "
+            "Weak-protocol downgrade testing is not performed.", S["Small"]))
+        story.append(Spacer(1, 6*mm))
 
     # ── REGULATORY COMPLIANCE ────────────────────────────────
     compliance = findings.get("compliance", {})
@@ -804,33 +914,44 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
             story.append(Spacer(1, 4*mm))
 
         if actors:
-            story.append(Paragraph("Threat Actors — Likely to Target This Profile:", S["Body_Bold"]))
+            story.append(Paragraph("Threat Actors Supported by This Scan's Findings:",
+                                   S["Body_Bold"]))
             story.append(Spacer(1, 2*mm))
 
             rel_colours = {"CRITICAL": C_CRITICAL, "HIGH": C_HIGH,
                            "MEDIUM": C_MEDIUM, "LOW": C_LOW}
+            # splitLongWords=0: wrap only at spaces, never inside a word
+            cell =ParagraphStyle("actor_cell", parent=S["Small"], splitLongWords=0)
             actor_data = [[
-                Paragraph("Actor",          S["Body_Bold"]),
-                Paragraph("Relevance",      S["Body_Bold"]),
-                Paragraph("Motivation",     S["Body_Bold"]),
-                Paragraph("Sophistication", S["Body_Bold"]),
-                Paragraph("Ghana Context",  S["Body_Bold"]),
+                Paragraph("Actor",       S["Body_Bold"]),
+                Paragraph("Relevance",   S["Body_Bold"]),
+                Paragraph("Why listed",  S["Body_Bold"]),
+                Paragraph("Context",     S["Body_Bold"]),
+                Paragraph("Source",      S["Body_Bold"]),
             ]]
+            from urllib.parse import urlparse
             for actor in actors:
                 rel  = actor.get("relevance", "LOW")
                 rcol = rel_colours.get(rel, C_MUTED)
+                url  = actor.get("source_url", "")
+                host = urlparse(url).netloc.replace("www.", "") or url
+                src  = (f"<link href='{xml_escape(url)}' color='#1565C0'>"
+                        f"{xml_escape(host)}</link><br/>{xml_escape(actor.get('source_date', ''))}")
+                if actor.get("confidence"):
+                    src += f"<br/>Confidence: {xml_escape(actor['confidence'])}"
+                evidence = "; ".join(actor.get("evidence", []))
                 actor_data.append([
-                    Paragraph(f"<b>{actor['name']}</b>", S["Body"]),
+                    Paragraph(f"<b>{xml_escape(actor['name'])}</b>", cell),
                     Paragraph(rel, ParagraphStyle("ar", fontName="Helvetica-Bold",
                                                   fontSize=8, textColor=rcol)),
-                    Paragraph(actor.get("motivation", ""), S["Small"]),
-                    Paragraph(actor.get("sophistication", ""), S["Small"]),
-                    Paragraph(actor.get("ghana_notes", "")[:120], S["Small"]),
+                    Paragraph(xml_escape(truncate_words(evidence, 140)), cell),
+                    Paragraph(xml_escape(truncate_words(actor.get("ghana_notes", ""), 150)), cell),
+                    Paragraph(src, cell),
                 ])
 
             at = Table(actor_data,
-                       colWidths=[38*mm, 22*mm, 24*mm, 24*mm,
-                                  PAGE_W - 2*MARGIN - 108*mm])
+                       colWidths=[32*mm, 20*mm, 42*mm,
+                                  PAGE_W - 2*MARGIN - 128*mm, 34*mm])
             at.setStyle(TableStyle([
                 ("BACKGROUND",    (0, 0), (-1,  0), C_DARK),
                 ("TEXTCOLOR",     (0, 0), (-1,  0), C_WHITE),
@@ -850,15 +971,15 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
             story.append(Spacer(1, 2*mm))
             
             ioc_data = [[
-                Paragraph("Indicator", S["Body_Bold"]),
+                Paragraph("Illustrative lookalike pattern", S["Body_Bold"]),
                 Paragraph("Type", S["Body_Bold"]),
-                Paragraph("Observed Campaign / Cluster", S["Body_Bold"])
+                Paragraph("Note", S["Body_Bold"])
             ]]
             for ioc in ioc_hits:
                 ioc_data.append([
-                    Paragraph(ioc.get("value", ""), S["Code"]),
-                    Paragraph(ioc.get("type", ""), S["Small"]),
-                    Paragraph(ioc.get("campaign", ""), S["Body"])
+                    Paragraph(xml_escape(ioc.get("pattern", "")), S["Code"]),
+                    Paragraph(xml_escape(ioc.get("type", "")), S["Small"]),
+                    Paragraph(xml_escape(truncate_words(ioc.get("note", ""), 200)), S["Body"])
                 ])
                 
             ioct = Table(ioc_data, colWidths=[60*mm, 30*mm, PAGE_W - 2*MARGIN - 90*mm])
@@ -946,6 +1067,9 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
 
     # ── Phase 5F: Dark Web Persona Monitoring ─────────────────
     persona = findings.get("persona_monitoring", {})
+    # Never include personas from a different domain's monitoring run.
+    if persona and persona.get("target") != str(target).lower():
+        persona = {}
     if persona and persona.get("total", 0) > 0:
         story.append(PageBreak())
         story.append(Paragraph("Dark Web Persona Monitoring", S["Section_H"]))

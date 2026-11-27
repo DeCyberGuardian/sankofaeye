@@ -10,7 +10,8 @@ from utils.logger import SankofaLogger
 from utils.tech_fingerprint import fingerprint as tech_fingerprint
 from utils.compliance_mapper import map_compliance
 from modules.momo_module import analyze_momo_exposure
-from modules.network_module import merge_exposed_services
+from modules.network_module import merge_exposed_services, exposed_host_stats
+from utils.coverage import build_coverage
 try:
     from intel.wa_threatdb_module import cross_reference as wa_cross_reference
 except ImportError:
@@ -141,7 +142,9 @@ def aggregate(
             "open_ports":      open_ports,
             "high_risk_ports": high_risk_ports,
             "cves":            cves,
-            "total_hosts":     len(shodan_hosts),
+            # unique IPs / ip:port services, excluding web ports 80/443
+            "total_hosts":     exposed_host_stats({"hosts": shodan_hosts})[0],
+            "total_services":  exposed_host_stats({"hosts": shodan_hosts})[1],
         },
         "credential_exposure": {
             "breached_accounts": breached_accounts,
@@ -192,8 +195,26 @@ def aggregate(
             "weak_protocol":     ssl_weak_protocol,
             "total_checked":     ssl.get("total_checked", 0),
             "total_issues":      ssl_total_issues,
+            "expiring_autorenew": ssl.get("expiring_autorenew", []),
         },
     }
+
+    # ── Data coverage (report-safe statuses per source) ──────
+    findings["data_coverage"] = build_coverage({
+        "subfinder":  subfinder,
+        "harvester":  harvester,
+        "censys":     shodan,
+        "network":    network,
+        "hibp":       hibp,
+        "virustotal": vt_urlscan.get("virustotal") or (
+            {"status": "skipped"} if vt_urlscan.get("status") != "error" else vt_urlscan),
+        "urlscan":    vt_urlscan.get("urlscan") or (
+            {"status": "skipped"} if vt_urlscan.get("status") != "error" else vt_urlscan),
+        "darkweb":    darkweb,
+        "hudsonrock": hudsonrock,
+        "dns":        dns,
+        "ssl":        ssl,
+    })
 
     # ── Network view (InternetDB / RIPEstat) ─────────────────
     # Merged into exposed_services so the scorer's port/CVE checks fire;

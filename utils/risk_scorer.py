@@ -7,6 +7,7 @@ MITRE ATT&CK mappings, and attack scenario narratives per finding.
 """
 
 from utils.logger import SankofaLogger
+from modules.dns_module import is_hosted_mail, MAIL_GATEWAYS, dns_check_known
 
 log = SankofaLogger("risk_scorer")
 EXPIRY_CRITICAL_DAYS = 14
@@ -299,6 +300,7 @@ def score(findings: dict, weights: dict) -> dict:
     target         = findings.get("target", "target")
     raw_score      = 0.0
     finding_details = []
+    notes          = []   # informational, unscored, no attack scenario
     mitre_techniques = set()
 
     # ── Subdomain count ───────────────────────────────────────
@@ -353,12 +355,37 @@ def score(findings: dict, weights: dict) -> dict:
         mitre_techniques.add("T1071.002")
 
     # ── Mail infrastructure detection ─────────────────────────
-    mail_subs = [s for s in subdomain_list if s in MAIL_SUBDOMAINS]
-    if mail_subs:
+    # Raised (and scored) only when MX is NOT a known hosted mailbox provider.
+    mail_subs = sorted(set(s for s in subdomain_list if s in MAIL_SUBDOMAINS))
+    mx_data   = findings.get("dns_security", {}).get("mx", {}) or {}
+    mx_known  = bool(mx_data.get("records"))
+    mx_hosted = mx_known and is_hosted_mail(mx_data)
+    if mail_subs and not mx_known:
+        mx_txt = ("no MX records were found" if dns_check_known(mx_data)
+                  else "MX not checked, so mail hosting could not be determined")
+        notes.append({
+            "finding": "Mail-related subdomains present",
+            "detail": f"Mail-related subdomains present ({', '.join(mail_subs)}); {mx_txt}.",
+            "severity": "informational",
+        })
+    elif mail_subs and mx_hosted:
+        notes.append({
+            "finding": "Mail-related subdomains present",
+            "detail": (f"Mail-related subdomains present ({', '.join(mail_subs)}); "
+                       f"MX is {mx_data.get('provider', 'a hosted provider')}."),
+            "severity": "informational",
+        })
+    elif mail_subs:
+        gateway = mx_data.get("gateway") or mx_data.get("provider") in MAIL_GATEWAYS
+        title = ("Mail infrastructure may be self-hosted behind a filtering gateway"
+                 if gateway else "Self-hosted mail infrastructure exposed")
+        mx_note = (f" MX is {mx_data.get('provider')} (inbound filtering gateway); "
+                   "the mailbox behind it may be self-hosted." if gateway else
+                   " MX does not point to a known hosted mail provider.")
         raw_score += 18
         finding_details.append({
-            "finding": "Self-hosted mail infrastructure exposed",
-            "detail": f"Mail-related subdomains detected: {', '.join(mail_subs)}. Webmail portal is internet-accessible.",
+            "finding": title,
+            "detail": f"Mail-related subdomains detected: {', '.join(mail_subs)}.{mx_note}",
             "severity": "high",
             "mitre": MITRE_MAPPINGS["mail_infrastructure"],
             "recommendation": "Enforce MFA on webmail. Implement geo-blocking on login portals. Deploy anti-phishing controls (DMARC, DKIM, SPF). Consider migrating to a hardened cloud mail provider.",
@@ -528,7 +555,8 @@ def score(findings: dict, weights: dict) -> dict:
     if dns_issues > 0 or dns_sec:
 
         # DMARC missing, none, or quarantine
-        if not dmarc.get("present") or dmarc.get("policy") in ("none", "quarantine"):
+        # Only score DMARC when the lookup actually got an answer
+        if dns_check_known(dmarc) and (not dmarc.get("present") or dmarc.get("policy") in ("none", "quarantine")):
             severity  = "high"   if not dmarc.get("present") or dmarc.get("policy") == "none" else "medium"
             pts       = 20       if severity == "high" else 10
             raw_score += pts
@@ -648,9 +676,12 @@ def score(findings: dict, weights: dict) -> dict:
         })
         mitre_techniques.add("T1600")
 
+    # SPF / DKIM were previously nested under `if ssl_weak:` by indentation, so
+    # they only ran when a weak TLS protocol was found. They depend on DNS data.
+    if spf or dkim:
         # SPF missing or weak
         spf_strength = spf.get("strength", "none")
-        if spf_strength in ("none", "weak"):
+        if dns_check_known(spf) and spf_strength in ("none", "weak"):
             pts        = 15 if spf_strength == "none" else 8
             raw_score += pts
             finding_details.append({
@@ -671,11 +702,14 @@ def score(findings: dict, weights: dict) -> dict:
             mitre_techniques.add("T1566.001")
 
         # DKIM missing
-        if not dkim.get("present"):
+        if dns_check_known(dkim) and not dkim.get("present"):
             raw_score += 8
             finding_details.append({
-                "finding": "DKIM not configured — emails lack cryptographic signing",
-                "detail": "No DKIM records found on common selectors. Emails cannot be cryptographically verified.",
+                "finding": "DKIM not detected on common selectors",
+                "detail": (
+                    "No DKIM record was found on the common selectors tested. Custom "
+                    "selectors were not tested, so DKIM may still be configured."
+                ),
                 "severity": "medium",
                 "mitre": MITRE_MAPPINGS["email_spoofing"],
                 "recommendation": (
@@ -690,6 +724,24 @@ def score(findings: dict, weights: dict) -> dict:
                     "threat_actors": "Man-in-the-middle operators, BEC groups, email tampering campaigns.",
                 },
             })
+
+    # ── DNS checks that could not be answered: note, never "missing" ──
+    if findings.get("module_statuses", {}).get("dns") == "error":
+        notes.append({
+            "finding": "Email/DNS security not checked",
+            "detail": ("Not checked: DNS lookup failed (resolver unreachable). SPF, DMARC, "
+                       "DKIM and MX were not assessed and are not scored."),
+            "severity": "informational",
+        })
+    else:
+        for key, label in (("spf", "SPF"), ("dmarc", "DMARC"), ("dkim", "DKIM"), ("mx", "MX")):
+            chk = dns_sec.get(key) or {}
+            if chk and not dns_check_known(chk):
+                notes.append({
+                    "finding": f"{label} not checked",
+                    "detail": f"{label}: Not checked: DNS lookup failed. Not scored.",
+                    "severity": "informational",
+                })
 
     # ── Cap and normalise ─────────────────────────────────────
     final_score = min(round(raw_score), 100)
@@ -712,6 +764,7 @@ def score(findings: dict, weights: dict) -> dict:
         "colour":   colour,
         "finding_count": len(finding_details),
         "findings": finding_details,
+        "notes":    notes,
         "mitre_techniques": [
             {"id": tid, **MITRE_MAPPINGS.get(next(
                 (k for k, v in MITRE_MAPPINGS.items() if v["id"] == tid), "subdomain_exposure"

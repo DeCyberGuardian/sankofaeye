@@ -189,6 +189,9 @@ def dashboard():
                 wa_intel   = findings.get("wa_intel", {})
                 momo       = findings.get("momo_exposure", {})
                 persona    = findings.get("persona_monitoring", {})
+                # Never show personas belonging to a different domain's scan
+                if persona.get("target") != findings.get("target"):
+                    persona = {}
                 supplier   = findings.get("supplier_risk", {})
                 sec_headers = findings.get("security_headers", {})
         except Exception:

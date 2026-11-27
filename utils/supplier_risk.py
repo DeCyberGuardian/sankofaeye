@@ -118,16 +118,20 @@ def _scan_vendor(vendor: dict, timeouts: dict) -> dict:
     if _dns_mod:
         try:
             dns_res = _dns_mod.run(domain, timeout=timeouts.get("dns", 20))
+            if dns_res.get("status") == "error":
+                # Resolver unreachable: nothing was checked, so nothing is "missing"
+                raise RuntimeError(dns_res.get("error") or "DNS lookup failed")
+            known = _dns_mod.dns_check_known
             signals["dns"] = True
-            if _spf_is_weak(dns_res.get("spf", {})):
+            if known(dns_res.get("spf", {})) and _spf_is_weak(dns_res.get("spf", {})):
                 raw_score += _W_SPF_WEAK
                 issues.append("SPF missing or unenforced")
-            if _dmarc_is_weak(dns_res.get("dmarc", {})):
+            if known(dns_res.get("dmarc", {})) and _dmarc_is_weak(dns_res.get("dmarc", {})):
                 raw_score += _W_DMARC_WEAK
                 issues.append("DMARC absent or p=none — spoofable")
-            if _dkim_is_missing(dns_res.get("dkim", {})):
+            if known(dns_res.get("dkim", {})) and _dkim_is_missing(dns_res.get("dkim", {})):
                 raw_score += _W_DKIM_MISSING
-                issues.append("DKIM not configured")
+                issues.append("DKIM not detected on common selectors")
             statuses.append("ok")
         except Exception as e:
             log.warning(f"[Supplier] DNS check failed for {domain}: {e}")

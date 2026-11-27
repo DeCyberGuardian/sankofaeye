@@ -217,8 +217,8 @@ def score_email_security(dns_result: dict) -> EmailScorecard:
         breakdown.append(("DKIM", "+25", f"{selector_count} valid selector(s) found — emails are cryptographically signed"))
     else:
         dkim_score = 0
-        dkim_label = "DKIM (not found)"
-        breakdown.append(("DKIM", "+0", "No DKIM selectors found — emails cannot be cryptographically verified"))
+        dkim_label = "DKIM (not detected)"
+        breakdown.append(("DKIM", "+0", "DKIM not detected on common selectors — custom selectors were not tested"))
         recommendations.append(
             "Configure DKIM signing on your mail server. Generate a key pair and publish "
             "the public key as a TXT record at: selector._domainkey.yourdomain.com"

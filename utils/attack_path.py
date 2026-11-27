@@ -113,7 +113,9 @@ def build_attack_path(findings: dict, scoring: dict) -> dict:
     phishing = findings.get("phishing_intel", {}) or {}
     lookalikes = phishing.get("lookalike_domains", []) or []
     dmarc = dns_sec.get("dmarc", {}) or {}
-    dmarc_weak = (not dmarc.get("present")) or (dmarc.get("policy") in (None, "none", "p=none"))
+    from modules.dns_module import dns_check_known
+    dmarc_weak = dns_check_known(dmarc) and (
+        (not dmarc.get("present")) or (dmarc.get("policy") in (None, "none", "p=none")))
     if lookalikes or dmarc_weak:
         step += 1
         ev = []

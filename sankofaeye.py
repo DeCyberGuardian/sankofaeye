@@ -451,6 +451,9 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
     try:
         persona = monitor_personas(config, target=domain)
         findings["persona_monitoring"] = persona
+        from utils.coverage import entry as _cov_entry
+        findings.setdefault("data_coverage", []).append(
+            _cov_entry("persona", persona.get("status", "skipped"), persona.get("error")))
         if persona.get("total", 0) > 0:
             log.warning(
                 f"[Phase5F] 🎭 {persona['total']} persona/brand hit(s) detected"

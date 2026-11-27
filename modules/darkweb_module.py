@@ -41,7 +41,8 @@ def search_ahmia(domain: str, timeout: int = 45) -> list:
         )
         if resp.status_code != 200:
             log.warning(f"[DarkWeb/Ahmia] HTTP {resp.status_code}")
-            return results
+            # Surface as a failure so run() marks status "error" (not "0 mentions")
+            raise RuntimeError(f"Ahmia HTTP {resp.status_code}")
 
         # Parse plain-text search results (Ahmia returns HTML — basic parse)
         from html.parser import HTMLParser
@@ -83,6 +84,7 @@ def search_ahmia(domain: str, timeout: int = 45) -> list:
 
     except requests.RequestException as e:
         log.error(f"[DarkWeb/Ahmia] {e}")
+        raise RuntimeError(f"Ahmia connection failed ({type(e).__name__})")
 
     return results
 
