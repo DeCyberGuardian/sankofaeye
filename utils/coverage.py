@@ -17,6 +17,9 @@ NO_KEY_REASON      = "key not configured"
 LICENCE_REASON     = "disabled (licence approval pending)"
 # Reasons shown verbatim as "Not checked: <reason>" (no "<label> unavailable")
 FULL_NOTE_REASONS  = {UNSUPPORTED_REASON, NO_KEY_REASON, LICENCE_REASON}
+# Fixed module-set reasons passed through verbatim (crt.sh sanity checks)
+PASSTHROUGH_REASONS = {"empty or invalid response",
+                       "result inconsistent with observed certificates"}
 
 # (coverage key, report label)
 SOURCES = [
@@ -55,6 +58,8 @@ def short_reason(status: str, error) -> str:
         return NO_KEY_REASON
     if s == "disabled_licence":
         return LICENCE_REASON
+    if e in PASSTHROUGH_REASONS:
+        return e
     if "resolver unreachable" in e:
         return "DNS lookup failed (resolver unreachable)"
     if "dns lookup failed" in e:

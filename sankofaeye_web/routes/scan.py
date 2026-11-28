@@ -44,13 +44,9 @@ def _run_scan_worker(app, job_id: str, domain: str, user_id: int, output_dir: st
 
             if not os.path.exists(config_path):
                 # Fallback minimal config
+                from utils.brand import load_brand
                 config = {
-                    "brand": {
-                        "tool": "SankofaEye", "version": "1.0.0",
-                        "name": "AfriWealth Cyber Intelligence",
-                        "analyst": "DeCyberGuardian",
-                        "website": "https://afriwealthintel.com",
-                    },
+                    "brand": load_brand(),
                     "modules": {
                         "subfinder": True, "theharvester": True, "shodan": True,
                         "hibp": True, "virustotal": True, "urlscan": True,

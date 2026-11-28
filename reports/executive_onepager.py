@@ -1,6 +1,6 @@
 """
 SankofaEye — Executive One-Pager
-AfriWealth Cyber Intelligence
+Brand strings come from config.yaml (brand:)
 
 Generates a single-page C-suite PDF from the same scan data as the
 full technical report. Written entirely in plain English — no MITRE IDs,
@@ -15,7 +15,7 @@ Purpose: answer three questions in under 60 seconds —
 
 Layout (single A4 page):
   ┌──────────────────────────────────────────────────────────┐
-  │ HEADER: AfriWealth CI brand, target, date, analyst       │
+  │ HEADER: brand (config.yaml), target, date, analyst       │
   ├──────────────┬───────────────────────────────────────────┤
   │ RISK GAUGE   │ KEY METRICS (5 stats)                     │
   ├──────────────┴───────────────────────────────────────────┤
@@ -25,7 +25,7 @@ Layout (single A4 page):
   ├──────────────────────────────────────────────────────────┤
   │ EMAIL SECURITY SCORECARD (A–F visual)                    │
   ├──────────────────────────────────────────────────────────┤
-  │ FOOTER: CTA + confidentiality notice                     │
+  │ FOOTER: brand + confidentiality notice                   │
   └──────────────────────────────────────────────────────────┘
 """
 
@@ -46,6 +46,7 @@ from reportlab.platypus import Image as RLImage
 
 from utils.logger import SankofaLogger
 from utils.email_scorer import score_email_security
+from utils.brand import brand as brand_of, logo_path as brand_logo_path
 
 log = SankofaLogger("exec_onepager")
 
@@ -109,7 +110,8 @@ _PLAIN_ENGLISH = {
 
     "dkim not detected":
         "Email signing (DKIM) was not detected on the common settings checked. "
-        "If it is truly absent, emails from your domain cannot be verified as authentic.",
+        "Without it, receiving servers have less evidence that mail genuinely comes "
+        "from your domain.",
 
     "certificate":
         "One or more security certificates are expired or about to expire. "
@@ -142,14 +144,24 @@ _DMARC_PARTIAL_PLAIN = (
     "faking your organisation as the sender are not rejected or reported.")
 
 
-def _plain_english(finding_title: str, detail: str = "") -> str:
+_DMARC_SPF_STRONG_PLAIN = (
+    "Emails faking your organisation as the sender are not rejected by recipients. "
+    "Your SPF record blocks the simplest forgery, so success depends on the "
+    "recipient's email filtering.")
+
+
+def _plain_english(finding_title: str, detail: str = "", likelihood: str = "") -> str:
     """Match finding title to a plain English summary."""
     title_lower = finding_title.lower()
     # "Anyone can impersonate you" only when the scorer found spoofing unrestricted
     d = (detail or "").lower()
-    if ("dmarc not fully enforced" in title_lower and d.startswith("no dmarc record")
-            and "completely unrestricted" not in d):
-        return _DMARC_PARTIAL_PLAIN
+    if "dmarc not fully enforced" in title_lower:
+        # Mirror the full report's attack scenario (worded by SPF strength)
+        if str(likelihood or "").upper().startswith("MEDIUM-HIGH"):
+            return (_DMARC_PARTIAL_PLAIN if d.startswith("no dmarc record")
+                    else _DMARC_SPF_STRONG_PLAIN)
+        if d.startswith("no dmarc record") and "completely unrestricted" not in d:
+            return _DMARC_PARTIAL_PLAIN
     for key, summary in _PLAIN_ENGLISH.items():
         if key in title_lower:
             return summary
@@ -320,18 +332,16 @@ def _hf(canvas, doc, target: str, date_str: str, config: dict):
     canvas.setFillColor(C_ACCENT)
     canvas.rect(0, h - 15 * mm, 3 * mm, 15 * mm, fill=1, stroke=0)
 
-    logo_path = os.path.join(
-        os.path.dirname(os.path.abspath(__file__)),
-        "..", "assets", "afriwealth_logo.png"
-    )
-    if os.path.exists(logo_path):
+    b = brand_of(config)
+    logo_path = brand_logo_path(config)
+    if logo_path:
         canvas.drawImage(logo_path, MARGIN, h - 13 * mm,
                          width=22 * mm, height=7 * mm,
                          preserveAspectRatio=True, mask="auto")
     else:
         canvas.setFont("Helvetica-Bold", 8)
         canvas.setFillColor(C_WHITE)
-        canvas.drawString(MARGIN, h - 8 * mm, config["brand"]["name"])
+        canvas.drawString(MARGIN, h - 8 * mm, b["name"])
 
     canvas.setFont("Helvetica", 7)
     canvas.setFillColor(colors.HexColor("#AAAAAA"))
@@ -351,8 +361,7 @@ def _hf(canvas, doc, target: str, date_str: str, config: dict):
                       "CONFIDENTIAL — For authorised recipients only — "
                       "Passive reconnaissance only — No active exploitation performed")
     canvas.drawRightString(w - MARGIN, 4 * mm,
-                           f"AfriWealth Cyber Intelligence  |  "
-                           f"{config['brand'].get('website', 'afriwealthintel.com')}")
+                           b["name"] + (f"  |  {b['website']}" if b["website"] else ""))
     canvas.restoreState()
 
 
@@ -430,19 +439,16 @@ def generate(
         topMargin=19 * mm,
         bottomMargin=13 * mm,
         title=f"SankofaEye Executive Summary — {target}",
-        author=config.get("brand", {}).get("name", "AfriWealth Cyber Intelligence"),
+        author=brand_of(config)["prepared_by"],
     )
 
     story = []
 
     # ── TITLE BLOCK ─────────────────────────────────────────────────────────
-    logo_path = os.path.join(
-        os.path.dirname(os.path.abspath(__file__)),
-        "..", "assets", "afriwealth_logo.png"
-    )
+    logo_path = brand_logo_path(config)
     logo_cell = (RLImage(logo_path, width=30 * mm, height=10 * mm)
-                 if os.path.exists(logo_path)
-                 else Paragraph(config.get("brand", {}).get("name", ""), S["sub"]))
+                 if logo_path
+                 else Paragraph(brand_of(config)["name"], S["sub"]))
 
     title_row = Table(
         [[logo_cell,
@@ -468,7 +474,7 @@ def generate(
         [[Paragraph(
             f"Target: <b>{target}</b>   |   Date: {date_str}   |   "
             f"Analyst: {analyst}{sector_meta}   |   "
-            f"Prepared by: {config.get('brand', {}).get('name', 'AfriWealth Cyber Intelligence')}",
+            f"Prepared by: {brand_of(config)['prepared_by']}",
             S["meta"]
         )]],
         colWidths=[PAGE_W - 2 * MARGIN],
@@ -554,7 +560,8 @@ def generate(
             sev     = f.get("severity", "low")
             sev_col = RATING_COLOURS.get(sev.lower(), C_MUTED)
             title   = f.get("finding", "")
-            plain   = _plain_english(title, f.get("detail", ""))
+            plain   = _plain_english(title, f.get("detail", ""),
+                                     (f.get("attack_scenario") or {}).get("likelihood", ""))
 
             # Number badge + title + plain description in one cell
             inner = Table(
@@ -715,7 +722,8 @@ def generate(
                 Paragraph(sev.upper(),
                           ParagraphStyle("efsev", parent=S["finding_body"],
                                          textColor=sev_col, fontName="Helvetica-Bold")),
-                Paragraph(_plain_english(f.get("finding", ""), f.get("detail", "")),
+                Paragraph(_plain_english(f.get("finding", ""), f.get("detail", ""),
+                                         (f.get("attack_scenario") or {}).get("likelihood", "")),
                           S["finding_body"]),
             ])
         ef_table = Table(
@@ -735,27 +743,6 @@ def generate(
         ]))
         story.append(ef_table)
         story.append(Spacer(1, 3 * mm))
-
-    # ── CTA BOX ──────────────────────────────────────────────────────────────
-    cta = Table(
-        [[Paragraph(
-            "<b>Need help acting on these findings?</b> AfriWealth Cyber Intelligence "
-            "provides hands-on remediation support, ongoing passive monitoring, and "
-            "threat-informed advisory services for organisations across Ghana and West Africa. "
-            f"Contact: <b>{config.get('brand', {}).get('website', 'afriwealthintel.com')}</b>",
-            S["cta"]
-        )]],
-        colWidths=[PAGE_W - 2 * MARGIN - 2],
-    )
-    cta.setStyle(TableStyle([
-        ("BACKGROUND",    (0, 0), (-1, -1), colors.HexColor("#E8F5E9")),
-        ("BOX",           (0, 0), (-1, -1), 0.5, C_LOW),
-        ("LEFTPADDING",   (0, 0), (-1, -1), 8),
-        ("RIGHTPADDING",  (0, 0), (-1, -1), 8),
-        ("TOPPADDING",    (0, 0), (-1, -1), 6),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-    ]))
-    story.append(cta)
 
     # ── BUILD ────────────────────────────────────────────────────────────────
     doc.build(

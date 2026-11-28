@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{% block title %}SankofaEye{% endblock %} — AfriWealth Cyber Intelligence</title>
+  <title>{% block title %}{{ brand.tool }}{% endblock %}{% if brand.name %} — {{ brand.name }}{% endif %}</title>
   <style>
     :root {
       --teal:    #008080;
@@ -243,8 +243,8 @@
 <nav>
   <a href="{% if current_user.is_authenticated %}{{ url_for('scan.dashboard') }}{% else %}{{ url_for('auth.login') }}{% endif %}" class="brand">
     <div>
-      <div class="brand-name">SankofaEye</div>
-      <div class="brand-sub">AfriWealth Cyber Intelligence</div>
+      <div class="brand-name">{{ brand.tool }}</div>
+      <div class="brand-sub">{{ brand.name }}</div>
     </div>
   </a>
   {% if current_user.is_authenticated %}
@@ -277,7 +277,7 @@
 </div>
 
 <footer>
-  SankofaEye v1.0.0 &nbsp;|&nbsp; <a href="https://afriwealthintel.com">AfriWealth Cyber Intelligence</a>
+  {{ brand.tool }} v{{ brand.version }}{% if brand.name %} &nbsp;|&nbsp; {% if brand.website %}<a href="{{ brand.website }}">{{ brand.name }}</a>{% else %}{{ brand.name }}{% endif %}{% endif %}
   &nbsp;|&nbsp; Passive reconnaissance only — no active exploitation
 </footer>
 

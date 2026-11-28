@@ -261,8 +261,18 @@ def build_attack_path(findings: dict, scoring: dict) -> dict:
     else:
         tactics_hit = " → ".join(s["tactic"] for s in stages)
         chain_sev = _max_sev([s["severity"] for s in stages])
+        # The header never claims more than the scored findings support.
+        scored_sevs = [str(f.get("severity", "")).lower() for f in scored
+                       if str(f.get("severity", "")).lower() in _SEV_RANK]
+        if scored_sevs:
+            cap = _max_sev(scored_sevs)
+            if _SEV_RANK.get(chain_sev, 0) > _SEV_RANK.get(cap, 0):
+                chain_sev = cap
+        rating = str(scoring.get("rating", "")).lower()
+        lead = ("A path" if rating == "low"
+                else f"A {chain_sev.upper()}-severity attack path")
         summary = (
-            f"A {chain_sev.upper()}-severity attack path spanning {len(stages)} "
+            f"{lead} spanning {len(stages)} "
             f"ATT&CK stage(s) was reconstructed for {target}: {tactics_hit}. "
             f"Likely entry point: {entry_point.lower()}."
         )

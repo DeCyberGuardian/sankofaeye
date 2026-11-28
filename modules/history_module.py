@@ -44,6 +44,8 @@ SRC_WAYBACK = "wayback_cdx"
 
 USER_AGENT        = "SankofaEye/1.0"
 CRTSH_CONTACT_CAP = 30      # new crt.sh names passed to SSL/network modules
+CRTSH_EMPTY_REASON        = "empty or invalid response"
+CRTSH_INCONSISTENT_REASON = "result inconsistent with observed certificates"
 RDAP_MAX_HOPS     = 2       # bootstrap redirects followed from rdap.org
 EXPIRY_SCORED_DAYS = 60
 EXPIRY_INFO_DAYS   = 90
@@ -74,7 +76,7 @@ _SEGMENT_WORDS = {
 
 # Report order: secrets / data first, then admin surfaces, then documents.
 PATTERN_RISK_ORDER = [".env", ".git", ".sql", ".bak", "backup", "phpmyadmin", ".zip",
-                      "config", "wp-admin", "admin", "login", "upload", "payroll", "staff"]
+                      "config", "wp-admin", "admin", "login", "document", "payroll", "staff"]
 MAX_REPORT_ROWS = 15
 
 
@@ -337,6 +339,12 @@ def run_crtsh(domain: str, timeout: int = 20) -> dict:
         result["retrieved_at"] = _now()
         if status == "redirect":
             status, err = "error", "redirect not followed"
+        # crt.sh answers 200 with an empty body / [] / an HTML error page when it
+        # is overloaded. For any public domain that is not a real "zero
+        # certificates" answer, so it must not be reported as OK.
+        if ((status == "error" and err == "invalid JSON")
+                or (status == "ok" and (not isinstance(data, list) or not data))):
+            status, err = "error", CRTSH_EMPTY_REASON
         if status == "error":
             result["status"], result["error"] = "error", err
         elif isinstance(data, list) or status == "no_data":
@@ -373,6 +381,37 @@ def run_crtsh(domain: str, timeout: int = 20) -> dict:
     log.info(f"[History] crt.sh: {result['status']} | names: {len(result['names'])} | "
              f"certs issued (12m): {result['issued_12m']}")
     return result
+
+
+def _public_ca_cert(cert: dict, domain: str) -> bool:
+    """Valid, unexpired, CA-issued (not self-signed) cert on an in-scope host."""
+    host = str(cert.get("hostname") or "").lower()
+    return bool(
+        _in_scope(host, domain)
+        and cert.get("has_ssl")
+        and not cert.get("error")
+        and not cert.get("is_expired")
+        and not cert.get("is_self_signed")
+        and (cert.get("issuer_org") or cert.get("issuer"))
+    )
+
+
+def reconcile_crtsh_with_ssl(crtsh: dict, ssl: dict, domain: str) -> dict:
+    """
+    Every publicly-trusted certificate is logged in CT. If crt.sh returned zero
+    certificates while the SSL module saw a valid public-CA certificate on an
+    in-scope host, the crt.sh answer is wrong: mark it Failed.
+    """
+    if not crtsh or crtsh.get("status") != "ok":
+        return crtsh
+    if int((crtsh.get("stats") or {}).get("certificates", 0) or 0) > 0:
+        return crtsh
+    domain = (domain or "").lower()
+    if any(_public_ca_cert(c, domain) for c in (ssl or {}).get("certificates", []) or []):
+        crtsh["status"], crtsh["error"] = "error", CRTSH_INCONSISTENT_REASON
+        log.warning("[History] crt.sh returned 0 certificates but a public-CA "
+                    "certificate was observed — marking crt.sh Failed")
+    return crtsh
 
 
 def new_crt_subdomains(crtsh: dict, existing) -> list:
@@ -477,10 +516,10 @@ def match_pattern(path: str):
             return label
     if filename == "web.config":
         return "config"
-    # upload: only document / data files inside an upload(s) directory
+    # document: only document / data files inside an upload(s) directory
     if (filename and filename.endswith(DOC_EXTS)
             and any(x in ("upload", "uploads") for x in segs[:-1])):
-        return "upload"
+        return "document"
     return None
 
 

@@ -326,7 +326,7 @@ def test_wayback_strips_query_values(tmp_path):
     f = _agg(wayback=r)
     text = _pdf_text(generate(f, score(f, {}), _cfg(), str(tmp_path)))
     assert "bob" not in text and "abc123" not in text
-    assert "Historical sensitive paths" in text
+    assert "Historical paths of interest (Wayback Machine)" in text
 
 
 def test_wayback_never_fetches_archived_urls():

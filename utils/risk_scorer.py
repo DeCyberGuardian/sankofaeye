@@ -225,6 +225,33 @@ ATTACK_SCENARIOS = {
     "likelihood": "CRITICAL — no technical skill required, tools are free and widely available.",
     "threat_actors": "BEC groups, phishing-as-a-service operators, opportunistic fraudsters.",
 },
+# DMARC gap when SPF is not missing/weak: spoofing is possible but not trivial.
+# {spf_clause} is filled by dmarc_scenario() from the SPF result.
+"missing_dmarc_spf_strong": {
+    "scenario": (
+        "Attackers can send mail with a spoofed From: header that recipient servers "
+        "are not told to reject. {spf_clause}"
+    ),
+    "impact": (
+        "Spoofed mail that reaches the inbox can support BEC attempts, fraudulent "
+        "customer or partner communications and phishing that trades on {target}'s "
+        "name. Without DMARC reporting, these attempts are also not visible to you."
+    ),
+    "likelihood": "MEDIUM-HIGH — depends on the receiving provider's filtering.",
+    "threat_actors": "BEC groups, phishing-as-a-service operators, opportunistic fraudsters.",
+},
+"missing_dkim": {
+    "scenario": (
+        "Without verifiable DKIM signatures, receiving servers have less evidence that "
+        "mail genuinely comes from your domain, and DMARC alignment cannot rely on DKIM."
+    ),
+    "impact": (
+        "Weaker email authentication; legitimate mail may be filtered and spoofed mail "
+        "is harder to reject once DMARC is introduced."
+    ),
+    "likelihood": "MEDIUM",
+    "threat_actors": "BEC groups, phishing operators.",
+},
 "weak_spf": {
     "scenario": (
         "A weak or missing SPF record on {target} means mail servers have no authoritative "
@@ -292,6 +319,28 @@ def get_attack_scenario(key: str, target: str) -> dict:
         "likelihood":    template.get("likelihood", ""),
         "threat_actors": template.get("threat_actors", ""),
     }
+
+
+SPF_STRONG_CLAUSE = ("SPF -all blocks direct envelope spoofing, so success depends on "
+                     "the receiving provider's filtering.")
+SPF_UNKNOWN_CLAUSE = "Success depends on SPF and the receiving provider's filtering."
+
+
+def dmarc_scenario(spf: dict, target: str) -> dict:
+    """
+    DMARC attack scenario worded by SPF strength. The strong ("zero technical
+    barrier", CRITICAL) wording only when SPF is known to be missing or weak.
+    """
+    from modules.dns_module import dns_check_known
+    spf = spf or {}
+    strength = spf.get("strength", "none")
+    known = dns_check_known(spf)
+    if known and (strength in ("weak", "none") or not spf.get("present")):
+        return get_attack_scenario("missing_dmarc", target)
+    sc = get_attack_scenario("missing_dmarc_spf_strong", target)
+    clause = SPF_STRONG_CLAUSE if known and strength == "strong" else SPF_UNKNOWN_CLAUSE
+    sc["scenario"] = sc["scenario"].replace("{spf_clause}", clause)
+    return sc
 
 
 def missing_dmarc_detail(spf: dict) -> str:
@@ -596,7 +645,7 @@ def score(findings: dict, weights: dict) -> dict:
                     "Sequence: p=none (monitor) → p=quarantine → p=reject. "
                     "Ensure rua= reporting address is set to monitor abuse attempts."
                 ),
-                "attack_scenario": get_attack_scenario("missing_dmarc", target),
+                "attack_scenario": dmarc_scenario(spf, target),
             })
             mitre_techniques.add("T1566.001")
 
@@ -734,12 +783,7 @@ def score(findings: dict, weights: dict) -> dict:
                     "Generate a key pair and publish the public key as a TXT record "
                     "at selector._domainkey.domain."
                 ),
-                "attack_scenario": {
-                    "scenario": f"Without DKIM, emails from {target} cannot be verified as authentic. Attackers can intercept and modify emails in transit without detection.",
-                    "impact": "Email tampering goes undetected. Combined with missing DMARC, domain impersonation is trivial.",
-                    "likelihood": "HIGH — DKIM absence is a prerequisite for most email spoofing attacks.",
-                    "threat_actors": "Man-in-the-middle operators, BEC groups, email tampering campaigns.",
-                },
+                "attack_scenario": get_attack_scenario("missing_dkim", target),
             })
 
     # ── DNS checks that could not be answered: note, never "missing" ──

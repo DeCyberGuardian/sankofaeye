@@ -245,7 +245,7 @@ def get_benchmark(target: str, findings: dict, scoring: dict, compliance: dict) 
         pct = result["risk_percentile"]
         peer_avg = result["peer_stats"].get("risk", {}).get("mean", "N/A")
         result["summary"] = (
-            f"Among {result['peer_count']} {sector} organisations assessed by AfriWealth CI, "
+            f"Among {result['peer_count']} {sector} organisations assessed by SankofaEye, "
             f"this domain's risk score ({current_risk}/100) is "
             f"{'higher than' if pct >= 50 else 'lower than'} "
             f"{pct if pct >= 50 else 100 - pct}% of sector peers. "

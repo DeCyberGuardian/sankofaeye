@@ -1,18 +1,22 @@
 # ============================================================
 # SankofaEye Configuration
-# AfriWealth Cyber Intelligence
 # ============================================================
 # Do NOT put real API keys here. Use .env file instead.
 # This file controls module toggles, thresholds, and branding.
 # ============================================================
 
 # ── Branding ────────────────────────────────────────────────
+# Every brand string in the reports and web dashboard comes from here.
+# website: "" omits any website/contact line. logo: path relative to this
+# folder; "" (or a missing file) shows no logo.
 brand:
-  name: "AfriWealth Cyber Intelligence"
+  name: "EITBS Limited"
+  prepared_by: "EITBS Limited"
   tool: "SankofaEye"
   version: "1.0.0"
   tagline: "Passive Exposure Intelligence for the African Digital Ecosystem"
-  website: "https://afriwealthintel.com"
+  website: ""
+  logo: ""
   analyst: "DeCyberGuardian"
 
 # ── Module toggles ──────────────────────────────────────────

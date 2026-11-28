@@ -321,6 +321,8 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
             subdomains=contact_subs,
             timeout=timeouts_cfg.get("ssl", 45),
         )
+    # crt.sh "0 certificates" contradicted by an observed public-CA cert → Failed
+    history_mod.reconcile_crtsh_with_ssl(results["crtsh"], results["ssl"], domain)
 
     # ── Network view (DNS + InternetDB + RIPEstat), post-parallel ──
     if modules_cfg.get("network", True):

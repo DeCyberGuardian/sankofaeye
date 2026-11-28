@@ -369,7 +369,7 @@ def cross_reference(target: str, findings: dict, sector_key: str = None) -> dict
             )
         result["risk_context"] = (
             f"Based on this scan's findings and the detected sector ({sector_str}), "
-            f"AfriWealth CI's West Africa threat intelligence lists "
+            f"the SankofaEye West Africa threat intelligence lists "
             f"{len(result['relevant_actors'])} threat actor(s) whose known methods "
             f"match exposures observed in this scan: "
             f"{', '.join(actor_names)}{'...' if len(result['relevant_actors']) > 3 else ''}. "
@@ -378,7 +378,7 @@ def cross_reference(target: str, findings: dict, sector_key: str = None) -> dict
         )
     else:
         result["risk_context"] = (
-            f"No threat actor with a verified, dated source in the AfriWealth CI "
+            f"No threat actor with a verified, dated source in the SankofaEye "
             f"West Africa database is supported by this scan's findings "
             f"({sector_str}). General hygiene recommendations apply."
         )

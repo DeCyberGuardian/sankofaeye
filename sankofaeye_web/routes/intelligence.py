@@ -1,6 +1,6 @@
 """
 SankofaEye — Natural Language Query (Aegis-INT Bridge) — Phase 5H
-AfriWealth Cyber Intelligence
+Brand strings come from config.yaml (brand:)
 
 The Enterprise feature: lets analysts ask plain-English questions about a
 scan's findings and get answers framed in the West African threat context,
@@ -31,13 +31,18 @@ _ALLOWED_PLANS = {"professional", "enterprise"}
 _MODEL = "claude-sonnet-4-20250514"
 _MAX_TOKENS = 1000
 
-_SYSTEM_PROMPT = (
-    "You are an expert CTI analyst at AfriWealth Cyber Intelligence "
-    "specialising in Ghana and West Africa. Answer questions about the "
-    "provided scan findings. Be specific, reference MITRE techniques by ID, "
-    "and frame answers in the West African threat context. Be concise and "
-    "actionable."
-)
+def _system_prompt() -> str:
+    """AI system prompt; identity text comes from config.yaml brand settings."""
+    from utils.brand import load_brand
+    b = load_brand()
+    org = f" at {b['name']}" if b["name"] else ""
+    return (
+        f"You are an expert CTI analyst{org} using {b['tool']}, "
+        "specialising in Ghana and West Africa. Answer questions about the "
+        "provided scan findings. Be specific, reference MITRE techniques by ID, "
+        "and frame answers in the West African threat context. Be concise and "
+        "actionable."
+    )
 
 # Guard rails on the user question.
 _MAX_QUESTION_LEN = 2000
@@ -133,7 +138,7 @@ def query():
         resp = client.messages.create(
             model=_MODEL,
             max_tokens=_MAX_TOKENS,
-            system=_SYSTEM_PROMPT,
+            system=_system_prompt(),
             messages=[{"role": "user", "content": user_message}],
         )
         # Concatenate any text blocks in the response.

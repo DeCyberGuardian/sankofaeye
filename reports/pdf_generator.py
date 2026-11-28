@@ -1,6 +1,6 @@
 """
 SankofaEye — PDF Report Generator
-AfriWealth Cyber Intelligence
+Brand strings come from config.yaml (brand:)
 
 Generates a branded Exposure Report in PDF format using ReportLab.
 """
@@ -26,6 +26,7 @@ from utils.coverage import (
     coverage_note, UNSUPPORTED_REASON, FULL_NOTE_REASONS,
 )
 from utils.text import truncate_words
+from utils.brand import brand as brand_of, logo_path as brand_logo_path
 from utils.compliance_mapper import status_label, compliance_footnotes
 from modules.network_module import exposed_host_stats
 from modules.history_module import pattern_rank, MAX_REPORT_ROWS
@@ -196,7 +197,7 @@ def _domain_history_section(findings: dict, hist: dict, cov: dict, S: dict) -> l
     out.append(Spacer(1, 3*mm))
 
     # Historical sensitive paths (Wayback CDX)
-    out.append(Paragraph("<b>Historical sensitive paths (Wayback Machine)</b>", S["Body"]))
+    out.append(Paragraph("<b>Historical paths of interest (Wayback Machine)</b>", S["Body"]))
     wb = hist.get("wayback", {}) or {}
     if _not_ok("wayback"):
         out.append(Paragraph(esc(coverage_note(cov["wayback"])) + ".", S["Body"]))
@@ -208,10 +209,14 @@ def _domain_history_section(findings: dict, hist: dict, cov: dict, S: dict) -> l
                                  S["Body"]))
         else:
             rows = [[Paragraph(h, S["Body_Bold"]) for h in ("Pattern", "Host and path", "Year")]]
-            recs = sorted(recs, key=lambda r: (pattern_rank(r.get("pattern", "")),
+            # Older saved JSON used "upload" for what is now "document"
+            def _label(r):
+                p = r.get("pattern", "")
+                return "document" if p == "upload" else p
+            recs = sorted(recs, key=lambda r: (pattern_rank(_label(r)),
                                                -int(r.get("year") or 0)))
             for r in recs[:MAX_REPORT_ROWS]:
-                rows.append([Paragraph(esc(r.get("pattern")), S["Body"]),
+                rows.append([Paragraph(esc(_label(r)), S["Body"]),
                              Paragraph(esc(f"{r.get('host', '')}{r.get('path', '')}"), S["Code"]),
                              Paragraph(esc(r.get("year")), S["Body"])])
             out.append(_hist_table(rows, [25*mm, full_w - 45*mm, 20*mm]))
@@ -491,16 +496,16 @@ def header_footer(canvas, doc, config: dict, target: str):
     canvas.rect(0, h - 18*mm, 3*mm, 18*mm, fill=1, stroke=0)
     canvas.setFont("Helvetica-Bold", 9)
     canvas.setFillColor(C_WHITE)
-    logo_path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                             "..", "assets", "afriwealth_logo.png")
-    if os.path.exists(logo_path):
+    b = brand_of(config)
+    logo_path = brand_logo_path(config)
+    if logo_path:
         canvas.drawImage(logo_path, MARGIN, h - 16*mm, width=28*mm, height=10*mm,
                          preserveAspectRatio=True, mask="auto")
     else:
-        canvas.drawString(MARGIN, h - 11*mm, config["brand"]["tool"])
+        canvas.drawString(MARGIN, h - 11*mm, b["tool"])
     canvas.setFont("Helvetica", 8)
     canvas.setFillColor(colors.HexColor("#AAAAAA"))
-    canvas.drawString(MARGIN + 70, h - 11*mm, f"| {config['brand']['name']}")
+    canvas.drawString(MARGIN + 70, h - 11*mm, f"| {b['name']}")
     canvas.setFont("Helvetica", 8)
     canvas.drawRightString(w - MARGIN, h - 11*mm, f"Target: {target}")
 
@@ -511,8 +516,8 @@ def header_footer(canvas, doc, config: dict, target: str):
     canvas.setFont("Helvetica", 7)
     canvas.setFillColor(C_MUTED)
     canvas.drawString(MARGIN, 5*mm,
-        f"{config['brand']['name']} — {config['brand']['tool']} "
-        f"v{config['brand']['version']} — "
+        f"{b['name']} — {b['tool']} "
+        f"v{b['version']} — "
         f"CONFIDENTIAL — Passive reconnaissance only — Not for public distribution"
     )
     canvas.drawRightString(w - MARGIN, 5*mm, f"Page {doc.page}")
@@ -548,24 +553,23 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
     # ── COVER PAGE ────────────────────────────────────────────
     story.append(Spacer(1, 30*mm))
 
-    logo_path = os.path.join(os.path.dirname(__file__), "..", "assets",
-                             "afriwealth_logo.png")
+    b = brand_of(config)
+    logo_path = brand_logo_path(config)
     logo_cell = (RLImage(logo_path, width=60*mm, height=20*mm)
-                 if os.path.exists(logo_path)
-                 else Paragraph("AfriWealth Cyber Intelligence", S["Cover_Sub"]))
+                 if logo_path else Spacer(1, 0))
 
     cover_header = Table(
         [[logo_cell],
          [Spacer(1, 3*mm)],
-         [Paragraph(config["brand"]["tool"], S["Cover_Title"])],
+         [Paragraph(b["tool"], S["Cover_Title"])],
          [Paragraph("Passive Exposure Intelligence Report", S["Cover_Sub"])],
          [Spacer(1, 4*mm)],
          [Paragraph(f"<b>Target:</b>  {target}", S["Cover_Meta"])],
          [Paragraph(f"<b>Date:</b>    {datetime.now().strftime('%d %B %Y, %H:%M UTC')}",
                     S["Cover_Meta"])],
-         [Paragraph(f"<b>Analyst:</b> {config['brand'].get('analyst', 'DeCyberGuardian')}",
+         [Paragraph(f"<b>Analyst:</b> {b['analyst'] or 'DeCyberGuardian'}",
                     S["Cover_Meta"])],
-         [Paragraph(f"<b>Prepared by:</b> {config['brand']['name']}", S["Cover_Meta"])],
+         [Paragraph(f"<b>Prepared by:</b> {xml_escape(b['prepared_by'])}", S["Cover_Meta"])],
         ],
         colWidths=[PAGE_W - 2*MARGIN],
     )
@@ -928,7 +932,8 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
             net_rows.append([
                 Paragraph(rec.get("ip", ""), S["Code"]),
                 Paragraph(f"AS{asn['asn']}" if asn.get("asn") else "—", S["Code"]),
-                Paragraph((asn.get("holder") or "—")[:40], S["Body"]),
+                Paragraph(xml_escape(truncate_words(asn.get("holder") or "—", 40)),
+                          S["Body"]),
                 Paragraph(ports_txt, S["Code"]),
                 Paragraph(", ".join(idb.get("tags", [])[:4]) or "—", S["Body"]),
                 Paragraph(label, S["Body"]),
@@ -1046,7 +1051,7 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
                     ParagraphStyle("fwst", fontName="Helvetica-Bold",
                                    fontSize=8, textColor=col)),
                 Paragraph(f"{fw['passed']}/{fw['total']}", S["Body"]),
-                Paragraph(fw["applies_to"][:60], S["Small"]),
+                Paragraph(truncate_words(fw["applies_to"], 60), S["Small"]),
             ])
 
         fw_table = Table(fw_summary,

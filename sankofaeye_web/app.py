@@ -1,6 +1,6 @@
 """
 SankofaEye Web — Flask Application
-AfriWealth Cyber Intelligence
+Brand strings come from config.yaml (brand:)
 
 Free tier:  1 scan/month, watermarked report
 Starter:    $49/month — 5 domains, monthly scans
@@ -82,10 +82,13 @@ app.register_blueprint(admin_bp)
 @app.context_processor
 def inject_globals():
     import os
+    from utils.brand import load_brand
+    brand = load_brand()
     if not app.config["BILLING_ENABLED"]:
         return {"stripe_enabled": False, "stripe_pub_key": "",
-                "paystack_enabled": False}
+                "paystack_enabled": False, "brand": brand}
     return {
+        "brand":            brand,
         "stripe_enabled":   bool(os.getenv("STRIPE_SECRET_KEY")),
         "stripe_pub_key":   os.getenv("STRIPE_PUBLISHABLE_KEY", ""),
         "paystack_enabled": bool(os.getenv("PAYSTACK_SECRET_KEY")),

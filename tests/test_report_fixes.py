@@ -83,10 +83,10 @@ def test_wayback_excludes_static_assets_and_well_known(path):
 
 
 @pytest.mark.parametrize("path,label", [
-    ("/wp-content/uploads/2020/05/annual-report.pdf", "upload"),
-    ("/uploads/staff-list.xlsx", "upload"),
-    ("/upload/data.csv", "upload"),
-    ("/uploads/archive.tar.gz", "upload"),
+    ("/wp-content/uploads/2020/05/annual-report.pdf", "document"),
+    ("/uploads/staff-list.xlsx", "document"),
+    ("/upload/data.csv", "document"),
+    ("/uploads/archive.tar.gz", "document"),
     ("/uploads/page.html", None),
     ("/uploads/", None),
     ("/wp-content/uploads/2020/05/banner.jpg", None),
@@ -119,7 +119,7 @@ def test_wayback_dedupe_keeps_latest_year_and_risk_order():
     r = _run_wayback(rows)
     admin = [x for x in r["records"] if x["pattern"] == "admin"]
     assert len(admin) == 1 and admin[0]["year"] == "2021"
-    assert [x["pattern"] for x in r["records"]] == [".env", "admin", "upload"]
+    assert [x["pattern"] for x in r["records"]] == [".env", "admin", "document"]
     assert r["stats"]["matched"] == 3
 
 
