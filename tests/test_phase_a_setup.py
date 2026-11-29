@@ -320,3 +320,56 @@ def test_harvester_invalid_source_is_failed_not_ok():
         r = harv.run(TARGET)
     assert r["status"] == "error"
     assert r["error"] == "theHarvester rejected the source list (version mismatch)"
+
+
+# ── 2d. Censys disabled by default ────────────────────────────
+
+def test_censys_off_by_default_no_requests_disabled_text(tmp_path):
+    real = yaml.safe_load(open(os.path.join(REPO, "config.yaml")))
+    assert real["modules"]["censys"] is False
+    assert "shodan" not in real["modules"]          # old misnamed toggle removed
+
+    cfg = _all_off_config(tmp_path)
+    cfg["modules"].pop("censys", None)               # absent key → still off
+    patches = _quiet_pipeline()
+    for p in patches:
+        p.start()
+    try:
+        with mock.patch.object(npf.dns.resolver, "resolve", return_value=["ok"]), \
+             mock.patch.object(cli.censys_mod, "run") as censys_run:
+            cli.run_scan(TARGET, cfg, str(tmp_path / "out"))
+    finally:
+        for p in reversed(patches):
+            p.stop()
+    assert not censys_run.called
+    data = json.loads(sorted((tmp_path / "out").glob("SankofaEye_*.json"))[-1].read_text())
+    row = lookup(data["findings"]["data_coverage"], "censys")
+    assert row["state"] == "Skipped" and row["reason"] == "disabled in config"
+    assert coverage_note(row) == "Not checked: disabled in config"
+
+
+def test_censys_runs_only_when_enabled(tmp_path):
+    cfg = _all_off_config(tmp_path)
+    cfg["modules"]["censys"] = True
+    patches = _quiet_pipeline()
+    for p in patches:
+        p.start()
+    try:
+        with mock.patch.object(npf.dns.resolver, "resolve", return_value=["ok"]), \
+             mock.patch.object(cli.censys_mod, "run",
+                               return_value={"module": "censys", "status": "skipped",
+                                             "error": "CENSYS_API_TOKEN not set",
+                                             "hosts": [], "open_ports": [],
+                                             "high_risk_ports": [], "cves": []}) as censys_run:
+            cli.run_scan(TARGET, cfg, str(tmp_path / "out"))
+    finally:
+        for p in reversed(patches):
+            p.stop()
+    assert censys_run.called
+
+
+def test_censys_module_carries_legacy_note():
+    import modules.censys_module as cm
+    doc = cm.__doc__
+    assert "LEGACY Censys Search API v2" in doc and "Platform API v3" in doc
+    assert "Starter plan or" in doc

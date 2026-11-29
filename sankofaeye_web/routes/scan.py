@@ -66,8 +66,8 @@ def _run_scan_worker(app, job_id: str, domain: str, user_id: int, output_dir: st
                 config = {
                     "brand": load_brand(),
                     "modules": {
-                        "subfinder": True, "theharvester": True, "shodan": True,
-                        "hibp": True, "virustotal": True, "urlscan": True,
+                        "subfinder": True, "theharvester": True, "censys": False,
+                        "hibp": False, "virustotal": True, "urlscan": True,
                         "darkweb": True, "hudsonrock": True, "dns": True, "ssl": True,
                     },
                     "timeouts": {

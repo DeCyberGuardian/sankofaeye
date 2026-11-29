@@ -3,7 +3,22 @@ SankofaEye — Censys Module
 AfriWealth Cyber Intelligence
 
 Queries Censys API for exposed services, open ports, and certificates.
-Sign up free at search.censys.io/register
+
+!! NOT CURRENTLY USABLE — DISABLED BY DEFAULT (modules.censys: false) !!
+This module targets the LEGACY Censys Search API v2 (search.censys.io/api/v2,
+POST /hosts/search with a "Censys-Org-Id" header). Censys Platform Personal
+Access Tokens (CENSYS_API_TOKEN + CENSYS_ORG_ID) do not work with it: a
+2026-11-28 check_setup run returned "auth failed". Before re-enabling, rewrite
+it for Platform API v3:
+  base   https://api.platform.censys.io
+  auth   Authorization: Bearer <PAT>; X-Organization-ID header or
+         ?organization_id= query parameter
+  host   GET  /v3/global/asset/host/{ip}
+  search POST /v3/global/search/query   (Starter plan or above; Censys Free is
+                                         lookup endpoints only, 100 credits/month)
+Keep the output shape (hosts / open_ports / high_risk_ports / cves) so the
+scorer and the InternetDB merge keep working. CVE data needs Censys Core.
+See docs/DATA_SOURCES.md ("Censys") for the 2026-11-28 documentation findings.
 """
 
 import os

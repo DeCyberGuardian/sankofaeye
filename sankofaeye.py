@@ -204,7 +204,9 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None,
             harvester_mod.run, (domain,),
             {"timeout": timeouts_cfg.get("theharvester", 120)},
         )
-    if modules_cfg.get("shodan", True):
+    # Censys (result key "shodan" for the aggregator). Off by default: the module
+    # targets the legacy v2 API — see the note at the top of censys_module.py.
+    if modules_cfg.get("censys", False):
         module_map["shodan"] = (
             censys_mod.run, (domain,),
             {"timeout": timeouts_cfg.get("shodan", 30)},

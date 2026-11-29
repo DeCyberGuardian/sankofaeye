@@ -134,3 +134,56 @@ from the environment only.
 > - **ransomware.live:** commercial use requires prior written approval. Relaying customers' queries
 >   is prohibited, and attribution is required (https://www.ransomware.live/t&c). Disabled by
 >   default; do not enable in the web app without written approval.
+
+---
+
+# Data Sources: Censys (`modules/censys_module.py`): disabled
+
+**Status:** off by default (`modules.censys: false`). With the toggle off, no Censys request is
+made and the coverage box shows "Not checked: disabled in config". On 2026-11-28,
+`scripts/check_setup.py` reported "Censys API: auth failed" for the configured Platform token.
+
+**Why it is off:** `censys_module.py` targets the **legacy Search API v2**
+(`POST https://search.censys.io/api/v2/hosts/search` with a `Censys-Org-Id` header). Censys
+Platform Personal Access Tokens are for the **Platform API v3**, not the legacy API. The module
+must be rewritten for v3 before it is re-enabled.
+
+## Findings from the official docs (fetched 2026-11-28)
+
+| | Platform API v3 |
+|---|---|
+| Credentials | Personal Access Token (`CENSYS_API_TOKEN`) + Organization ID (`CENSYS_ORG_ID`). "The Censys Platform API uses Personal Access Tokens to authenticate requests." |
+| Base URL | `https://api.platform.censys.io` (Global Data `/v3/global/`, Account Management `/v3/accounts/`) |
+| Auth headers | `Authorization: Bearer <PAT>`; org ID as `X-Organization-ID` header **or** `?organization_id=` query parameter ("If values are provided for both, the query parameter takes precedence."). `Accept` optional |
+| Host lookup | `GET /v3/global/asset/host/{ip}`. Response `result.resource` has `services[]` with `port`, `protocol` and `transport_protocol` |
+| Search | `POST /v3/global/search/query` (request body fields not verified) |
+| Credits check | `GET /v3/accounts/organizations/{organization_id}/credits`: "This endpoint does not cost any credits to execute." Needs an org ID |
+| Errors | 401 "Your request doesn't contain a valid Authorization token."; 403 "User does not have permission to access this data" (needs the API Access role, or data outside your tier); 422 missing/invalid organization ID; 429 concurrency limit exceeded |
+
+**Plans:**
+- **Free:** API access is "Yes - lookup endpoints only" (host, web property and certificate
+  lookups; **no search**). "Every Censys Free user receives 100 credits per month at no cost"
+  at 1 credit per lookup or search, with 1 concurrent request and "1 page of 100 results".
+  "Free users do not have an organization ID."
+- **Starter:** "access to all Global Data and Collections endpoints except the Live Rescan
+  endpoint". This is the minimum plan for the domain search this module needs.
+- **Core:** required for host CVE / risk data. Without Core, `cves` would stay empty.
+
+Sources (fetched 2026-11-28; "updated" dates as shown on each page):
+- https://docs.censys.com/reference/get-started (updated 2026-11-06)
+- https://docs.censys.com/reference/v3-globaldata-asset-host (updated 2026-04-23)
+- https://docs.censys.com/reference/v3-globaldata-search-query (updated 2026-04-23)
+- https://docs.censys.com/reference/v3-accountmanagement-org-credits (updated 2026-04-21)
+- https://docs.censys.com/docs/platform-credits-free-starter (updated 2026-10-28)
+- https://docs.censys.com/docs/data-access-tiers-entitlements (updated 2026-10-28)
+
+## Before re-enabling
+1. Get a **Starter** (or higher) plan and a token with the API Access role. `check_setup.py`
+   must show "Censys API: OK".
+2. Rewrite the module for v3. Keep the output shape (`hosts` / `open_ports` /
+   `high_risk_ports` / `cves`), no redirects, retries, and 401 → "auth failed" /
+   403 → "plan has no API access". Mock all HTTP in tests.
+3. Set `modules.censys: true`.
+
+> **TODO (owner): verify terms before charging.** Check Censys's terms of service for
+> commercial use of Platform data in client reports.
