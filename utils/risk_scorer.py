@@ -928,6 +928,45 @@ def score(findings: dict, weights: dict) -> dict:
             "severity": "informational",
         })
 
+    # ── GitHub code search: HIGH only when a credential pattern was detected ──
+    gh = (findings.get("external_osint", {}) or {}).get("github", {}) or {}
+    gh_matches = gh.get("matches") or []
+    gh_secret = [m for m in gh_matches if m.get("secret_type")]
+    if gh_secret:
+        raw_score += 20
+        listed = "; ".join(f"{m.get('repo', '')}/{m.get('path', '')} "
+                           f"({m.get('secret_type')})" for m in gh_secret[:3])
+        finding_details.append({
+            "finding": "Possible credential in public code mentioning the domain",
+            "detail": (f"GitHub code search found {len(gh_secret)} public file(s) naming "
+                       f"{target} that match a credential pattern: {listed}"
+                       f"{' …' if len(gh_secret) > 3 else ''}. Value redacted: secret "
+                       "values are never stored or shown. Verify before acting; it may be "
+                       "a placeholder or a revoked credential."),
+            "severity": "high",
+            "mitre": {"id": "T1552.001", "name": "Unsecured Credentials: Credentials In Files"},
+            "recommendation": (
+                "Check each listed file. If the credential is real, revoke and rotate it "
+                "immediately, review access logs for its use, remove it from the repository "
+                "history, and ask the repository owner (or GitHub) to take the file down."),
+            "attack_scenario": {
+                "scenario": (f"Attackers routinely search public code for {target} and "
+                             "harvest working credentials from configuration files."),
+                "impact": "Direct authenticated access to the system the credential belongs to.",
+                "likelihood": "HIGH — public code is continuously scanned for secrets.",
+                "threat_actors": "Opportunistic credential harvesters, initial access brokers.",
+            },
+        })
+        mitre_techniques.add("T1552.001")
+    elif gh.get("total_count"):
+        notes.append({
+            "finding": "Public code mentions the domain",
+            "detail": (f"GitHub code search found {gh['total_count']} public file(s) naming "
+                       f"{target}; no credential pattern was detected in the matched "
+                       "fragments. Informational, not scored."),
+            "severity": "informational",
+        })
+
     # ── Cap and normalise ─────────────────────────────────────
     final_score = min(round(raw_score), 100)
 

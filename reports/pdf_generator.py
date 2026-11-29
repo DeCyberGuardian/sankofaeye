@@ -27,6 +27,7 @@ from utils.coverage import (
 )
 from utils.text import truncate_words
 from utils.brand import brand as brand_of, logo_path as brand_logo_path
+from utils.pivots import build_pivots
 from utils.completeness import (
     is_provisional, score_text, provisional_line, INCOMPLETE_TEXT,
 )
@@ -110,6 +111,53 @@ def _hist_table(rows, widths):
     return t
 
 
+def _attr(value: str) -> str:
+    """Escape for a ReportLab markup attribute value (href)."""
+    return xml_escape(str(value or ""), {'"': "&quot;", "'": "&apos;"})
+
+
+def analyst_pivots_section(target: str, S: dict) -> list:
+    """
+    Final appendix: clickable third-party links and Google dork strings for
+    the analyst to open by hand. Strings only — nothing is fetched or searched.
+    All text is escaped; the domain is URL-encoded inside links.
+    """
+    pv = build_pivots(target)
+    full_w = PAGE_W - 2 * MARGIN
+    link_col = C_PRIMARY.hexval()[2:]
+    # URLs have no spaces: let them break anywhere instead of overflowing the cell
+    url_style = ParagraphStyle("PivotURL", parent=S["Code"], fontSize=7, leading=9,
+                               wordWrap="CJK")
+    out = [Paragraph("Appendix: Analyst pivots", S["Section_H"]),
+           HRFlowable(width="100%", thickness=1, color=C_PRIMARY, spaceAfter=6),
+           Paragraph(
+               "Links and search strings for continuing the investigation by hand. "
+               "SankofaEye did not open these links or run these searches. Some sites "
+               "require an account, and opening a link tells that site you are "
+               "researching this domain.", S["Small"]),
+           Spacer(1, 3*mm)]
+
+    rows = [[Paragraph(h, S["Table_Head"]) for h in ("Source", "Shows", "Link")]]
+    for p in pv["links"]:
+        rows.append([
+            Paragraph(xml_escape(p["label"]), S["Body"]),
+            Paragraph(xml_escape(p["purpose"]), S["Small"]),
+            Paragraph(f'<a href="{_attr(p["url"])}" color="#{link_col}">'
+                      f'<u>{xml_escape(p["url"])}</u></a>', url_style),
+        ])
+    out.append(_hist_table(rows, [32*mm, 48*mm, full_w - 80*mm]))
+    out.append(Spacer(1, 5*mm))
+
+    out.append(Paragraph("<b>Google search strings (copy into a search engine)</b>", S["Body"]))
+    out.append(Spacer(1, 2*mm))
+    rows = [[Paragraph(h, S["Table_Head"]) for h in ("Looks for", "Search string")]]
+    for d in pv["dorks"]:
+        rows.append([Paragraph(xml_escape(d["purpose"]), S["Small"]),
+                     Paragraph(xml_escape(d["query"]), S["Code"])])
+    out.append(_hist_table(rows, [60*mm, full_w - 60*mm]))
+    return out
+
+
 def _domain_history_section(findings: dict, hist: dict, cov: dict, S: dict) -> list:
     """
     'Domain History' section. Only allowlisted RDAP fields are rendered
@@ -146,7 +194,7 @@ def _domain_history_section(findings: dict, hist: dict, cov: dict, S: dict) -> l
                 exp += f" ({days} days — within 90 days)"
             else:
                 exp += f" ({days} days)"
-        rows = [[Paragraph("Field", S["Body_Bold"]), Paragraph("Value", S["Body_Bold"])],
+        rows = [[Paragraph("Field", S["Table_Head"]), Paragraph("Value", S["Table_Head"])],
                 ["Registrar", esc(rd.get("registrar")) or "Not published"]]
         if rd.get("registrant_org"):
             rows.append(["Registrant organisation", esc(rd["registrant_org"])])
@@ -211,7 +259,7 @@ def _domain_history_section(findings: dict, hist: dict, cov: dict, S: dict) -> l
             out.append(Paragraph("No archived URLs matched the sensitive path patterns.",
                                  S["Body"]))
         else:
-            rows = [[Paragraph(h, S["Body_Bold"]) for h in ("Pattern", "Host and path", "Year")]]
+            rows = [[Paragraph(h, S["Table_Head"]) for h in ("Pattern", "Host and path", "Year")]]
             # Older saved JSON used "upload" for what is now "document"
             def _label(r):
                 p = r.get("pattern", "")
@@ -237,6 +285,104 @@ def _domain_history_section(findings: dict, hist: dict, cov: dict, S: dict) -> l
     out.append(Paragraph(
         "Data: RDAP (rdap.org / registry), crt.sh, Internet Archive Wayback CDX."
         + (f" Retrieved {max(dates)}." if dates else ""), S["Body"]))
+    out.append(Spacer(1, 4*mm))
+    out.append(PageBreak())
+    return out
+
+
+def _external_osint_section(findings: dict, ext: dict, cov: dict, S: dict) -> list:
+    """
+    'Additional OSINT sources' (Hunter.io / GitHub / SecurityTrails). Hunter shows
+    the pattern and counts only; GitHub shows repo, file and secret TYPE only
+    (values are never stored); SecurityTrails shows counts and A-record history.
+    """
+    esc = lambda v: xml_escape(str(v if v is not None else ""))
+    full_w = PAGE_W - 2*MARGIN
+    out = [Paragraph("Additional OSINT Sources", S["Section_H"]),
+           HRFlowable(width="100%", thickness=1, color=C_PRIMARY, spaceAfter=6),
+           Paragraph("Optional keyed third-party sources; no requests were sent to the "
+                     "target.", S["Small"]),
+           Spacer(1, 2*mm)]
+
+    def _not_ok(key):
+        c = cov.get(key)
+        return c is None or c["state"] != "OK"
+
+    def _note(key):
+        c = cov.get(key)
+        return esc(coverage_note(c) if c else "Not checked: not run") + "."
+
+    # Hunter.io
+    out.append(Paragraph("<b>Hunter.io (e-mail pattern and counts)</b>", S["Body"]))
+    hu = ext.get("hunter", {}) or {}
+    if _not_ok("hunter"):
+        out.append(Paragraph(_note("hunter"), S["Body"]))
+    else:
+        out.append(Paragraph(
+            f"<b>Address pattern:</b> {esc(hu.get('pattern')) or '—'}  |  "
+            f"<b>Addresses indexed:</b> {esc(hu.get('total')) or '—'} "
+            f"(personal {esc(hu.get('personal_count')) or '—'}, "
+            f"role {esc(hu.get('generic_count')) or '—'})", S["Body"]))
+        roles = hu.get("role_counts") or {}
+        if roles:
+            rows = [[Paragraph(h, S["Table_Head"]) for h in ("Role address", "Count")]]
+            for local, n in list(roles.items())[:15]:
+                rows.append([Paragraph(esc(f"{local}@"), S["Code"]),
+                             Paragraph(esc(n), S["Body"])])
+            out.append(_hist_table(rows, [full_w - 30*mm, 30*mm]))
+        out.append(Paragraph("Counts and role addresses only; personal addresses are not "
+                             "collected or listed. Informational, not scored.", S["Small"]))
+    out.append(Spacer(1, 3*mm))
+
+    # GitHub
+    out.append(Paragraph("<b>GitHub code search</b>", S["Body"]))
+    gh = ext.get("github", {}) or {}
+    if _not_ok("github"):
+        out.append(Paragraph(_note("github"), S["Body"]))
+    else:
+        matches = gh.get("matches") or []
+        out.append(Paragraph(f"<b>Public files naming the domain:</b> {esc(gh.get('total_count') or 0)}"
+                             f"  |  <b>Possible credentials:</b> {esc(gh.get('secret_matches') or 0)}",
+                             S["Body"]))
+        if matches:
+            rows = [[Paragraph(h, S["Table_Head"]) for h in ("Repository", "File", "Secret type")]]
+            for m in matches[:15]:
+                file_txt = esc(m.get("path"))
+                if m.get("file_url"):
+                    file_txt = (f'<a href="{_attr(m["file_url"])}" '
+                                f'color="#{C_PRIMARY.hexval()[2:]}">{file_txt}</a>')
+                st = m.get("secret_type")
+                rows.append([Paragraph(esc(m.get("repo")), S["Small"]),
+                             Paragraph(file_txt, S["Small"]),
+                             Paragraph(f"<b>{esc(st)}</b> (value redacted)" if st else "—",
+                                       S["Small"])])
+            out.append(_hist_table(rows, [55*mm, full_w - 105*mm, 50*mm]))
+        out.append(Paragraph("Default branches of public repositories only. Secret values are "
+                             "never stored or shown; a detected credential pattern is scored "
+                             "HIGH, other mentions are informational.", S["Small"]))
+    out.append(Spacer(1, 3*mm))
+
+    # SecurityTrails
+    out.append(Paragraph("<b>SecurityTrails</b>", S["Body"]))
+    st = ext.get("securitytrails", {}) or {}
+    if _not_ok("securitytrails"):
+        out.append(Paragraph(_note("securitytrails"), S["Body"]))
+    else:
+        out.append(Paragraph(f"<b>Subdomains known to SecurityTrails:</b> "
+                             f"{esc(st.get('subdomain_count')) or '—'}", S["Body"]))
+        hist = st.get("dns_history_a") or []
+        if hist:
+            rows = [[Paragraph(h, S["Table_Head"]) for h in
+                     ("IP address(es)", "Organisation", "First seen", "Last seen")]]
+            for h in hist[:20]:
+                rows.append([Paragraph(esc(", ".join(h.get("ips") or [])) or "—", S["Code"]),
+                             Paragraph(esc(", ".join(h.get("organizations") or [])) or "—",
+                                       S["Small"]),
+                             Paragraph(esc(h.get("first_seen")) or "—", S["Small"]),
+                             Paragraph(esc(h.get("last_seen")) or "—", S["Small"])])
+            out.append(_hist_table(rows, [45*mm, full_w - 105*mm, 30*mm, 30*mm]))
+        out.append(Paragraph("Historical DNS A records (first page). Informational, not "
+                             "scored.", S["Small"]))
     out.append(Spacer(1, 4*mm))
     out.append(PageBreak())
     return out
@@ -280,7 +426,7 @@ def _threat_context_section(findings: dict, tc: dict, cov: dict, S: dict) -> lis
                              + (" | " + esc(", ".join(extra)) if extra else ""), S["Body"]))
         pulses = otx.get("pulses") or []
         if pulses:
-            rows = [[Paragraph(h, S["Body_Bold"]) for h in ("Pulse", "Tags", "Modified")]]
+            rows = [[Paragraph(h, S["Table_Head"]) for h in ("Pulse", "Tags", "Modified")]]
             for p in pulses[:10]:
                 rows.append([Paragraph(esc(p.get("name")), S["Body"]),
                              Paragraph(esc(", ".join(p.get("tags") or [])) or "—", S["Small"]),
@@ -301,7 +447,7 @@ def _threat_context_section(findings: dict, tc: dict, cov: dict, S: dict) -> lis
             out.append(Paragraph(f"URLhaus: no listings for "
                                  f"{len(uh.get('hosts_checked') or [])} host(s) checked.", S["Body"]))
         else:
-            rows = [[Paragraph(h, S["Body_Bold"]) for h in ("Status", "Host and path", "Date added")]]
+            rows = [[Paragraph(h, S["Table_Head"]) for h in ("Status", "Host and path", "Date added")]]
             for r in recs[:15]:
                 st = esc(r.get("url_status"))
                 rows.append([Paragraph(f"<b>{st.upper()}</b>" if r.get("url_status") == "online"
@@ -319,7 +465,7 @@ def _threat_context_section(findings: dict, tc: dict, cov: dict, S: dict) -> lis
         if not iocs:
             out.append(Paragraph("ThreatFox: no in-scope IOCs (last 6 months).", S["Body"]))
         else:
-            rows = [[Paragraph(h, S["Body_Bold"]) for h in ("Host", "Type", "Malware", "First / last seen")]]
+            rows = [[Paragraph(h, S["Table_Head"]) for h in ("Host", "Type", "Malware", "First / last seen")]]
             for i in iocs[:15]:
                 rows.append([Paragraph(esc(i.get("ioc_host")), S["Code"]),
                              Paragraph(esc(i.get("threat_type") or i.get("ioc_type")), S["Small"]),
@@ -379,6 +525,13 @@ def build_styles():
             fontSize=9, textColor=C_TEXT, alignment=TA_RIGHT),
         "Mitre": ParagraphStyle("Mitre", fontName="Courier",
             fontSize=8, textColor=C_INFO, leading=11),
+        # Header cells on a dark table bar. TableStyle TEXTCOLOR does not apply
+        # to Paragraph cells, so the colour must come from the paragraph style.
+        "Table_Head": ParagraphStyle("Table_Head", fontName="Helvetica-Bold",
+            fontSize=9, textColor=C_WHITE, leading=13),
+        # Executive-summary stat numbers on the dark bar (Section_H, white)
+        "Stat_Head": ParagraphStyle("Stat_Head", fontName="Helvetica-Bold",
+            fontSize=14, textColor=C_WHITE, leading=20, spaceBefore=12, spaceAfter=6),
     }
     return custom
 
@@ -706,11 +859,11 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
     story.append(Spacer(1, 4*mm))
 
     stats_data = [
-        [Paragraph(f"<b>{sub_txt}</b>", S["Section_H"]),
-         Paragraph(f"<b>{host_txt}</b>", S["Section_H"]),
-         Paragraph(f"<b>{breach_txt}</b>", S["Section_H"]),
-         Paragraph(f"<b>{dw_txt}</b>", S["Section_H"]),
-         Paragraph(f"<b>{cve_txt}</b>", S["Section_H"])],
+        [Paragraph(f"<b>{sub_txt}</b>", S["Stat_Head"]),
+         Paragraph(f"<b>{host_txt}</b>", S["Stat_Head"]),
+         Paragraph(f"<b>{breach_txt}</b>", S["Stat_Head"]),
+         Paragraph(f"<b>{dw_txt}</b>", S["Stat_Head"]),
+         Paragraph(f"<b>{cve_txt}</b>", S["Stat_Head"])],
         [Paragraph("Subdomains",       S["Small"]),
          Paragraph("Exposed Hosts (non-web)", S["Small"]),
          Paragraph("Breached Accounts",S["Small"]),
@@ -879,10 +1032,10 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
         story.append(Spacer(1, 3*mm))
 
         svc_data = [[
-            Paragraph("Subdomain",    S["Body_Bold"]),
-            Paragraph("Service Type", S["Body_Bold"]),
-            Paragraph("Severity",     S["Body_Bold"]),
-            Paragraph("MITRE",        S["Body_Bold"]),
+            Paragraph("Subdomain",    S["Table_Head"]),
+            Paragraph("Service Type", S["Table_Head"]),
+            Paragraph("Severity",     S["Table_Head"]),
+            Paragraph("MITRE",        S["Table_Head"]),
         ]]
         sev_colours = {"CRITICAL": C_CRITICAL, "HIGH": C_HIGH,
                        "MEDIUM": C_MEDIUM, "LOW": C_LOW}
@@ -931,7 +1084,7 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
 
         host_labels = {"shared": "Shared/budget", "dedicated": "Dedicated",
                        "cloud": "Cloud", "cdn": "CDN/proxy", "unknown": "Unknown"}
-        net_rows = [[Paragraph(h, S["Body_Bold"]) for h in
+        net_rows = [[Paragraph(h, S["Table_Head"]) for h in
                      ("IP", "ASN", "Holder", "Open ports", "Tags", "Hosting")]]
         shared_rows = []
         for i, rec in enumerate(net_records[:40], start=1):
@@ -999,6 +1152,14 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
                     for c in tc_cov.values()):
         story.extend(_threat_context_section(findings, tctx, tc_cov, S))
 
+    # ── ADDITIONAL OSINT (Hunter.io / GitHub / SecurityTrails) ──
+    ext = findings.get("external_osint", {}) or {}
+    ext_cov = {k: next((c for c in coverage if c.get("key") == k), None)
+               for k in ("hunter", "github", "securitytrails")}
+    if ext and any(c and (c["state"] != "Skipped" or c.get("reason") in FULL_NOTE_REASONS)
+                   for c in ext_cov.values()):
+        story.extend(_external_osint_section(findings, ext, ext_cov, S))
+
     # ── SSL/TLS CERTIFICATE NOTES ─────────────────────────────
     ssl_c = findings.get("ssl_certificates", {}) or {}
     ssl_cov = [c for c in coverage if c.get("key") == "ssl"]
@@ -1048,11 +1209,11 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
         story.append(Spacer(1, 4*mm))
 
         fw_summary = [[
-            Paragraph("Framework", S["Body_Bold"]),
-            Paragraph("Score",     S["Body_Bold"]),
-            Paragraph("Status",    S["Body_Bold"]),
-            Paragraph("Controls Passing", S["Body_Bold"]),
-            Paragraph("Applies To", S["Body_Bold"]),
+            Paragraph("Framework", S["Table_Head"]),
+            Paragraph("Score",     S["Table_Head"]),
+            Paragraph("Status",    S["Table_Head"]),
+            Paragraph("Controls Passing", S["Table_Head"]),
+            Paragraph("Applies To", S["Table_Head"]),
         ]]
         for fw_key, fw in compliance.items():
             sc = fw["score"]
@@ -1170,8 +1331,8 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
             "referrer-policy":           "Referrer-Policy",
             "permissions-policy":        "Permissions-Policy",
         }
-        rows = [[Paragraph("<b>Header</b>", S["Body"]),
-                 Paragraph("<b>Status</b>", S["Body"])]]
+        rows = [[Paragraph("Header", S["Table_Head"]),
+                 Paragraph("Status", S["Table_Head"])]]
         for key, label in _HDR_LABELS.items():
             present = sh.get("present", {}).get(key, False)
             mark = ("<font color='#388E3C'>Present</font>" if present
@@ -1218,11 +1379,11 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
             # splitLongWords=0: wrap only at spaces, never inside a word
             cell =ParagraphStyle("actor_cell", parent=S["Small"], splitLongWords=0)
             actor_data = [[
-                Paragraph("Actor",       S["Body_Bold"]),
-                Paragraph("Relevance",   S["Body_Bold"]),
-                Paragraph("Why listed",  S["Body_Bold"]),
-                Paragraph("Context",     S["Body_Bold"]),
-                Paragraph("Source",      S["Body_Bold"]),
+                Paragraph("Actor",       S["Table_Head"]),
+                Paragraph("Relevance",   S["Table_Head"]),
+                Paragraph("Why listed",  S["Table_Head"]),
+                Paragraph("Context",     S["Table_Head"]),
+                Paragraph("Source",      S["Table_Head"]),
             ]]
             from urllib.parse import urlparse
             for actor in actors:
@@ -1266,9 +1427,9 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
             story.append(Spacer(1, 2*mm))
             
             ioc_data = [[
-                Paragraph("Illustrative lookalike pattern", S["Body_Bold"]),
-                Paragraph("Type", S["Body_Bold"]),
-                Paragraph("Note", S["Body_Bold"])
+                Paragraph("Illustrative lookalike pattern", S["Table_Head"]),
+                Paragraph("Type", S["Table_Head"]),
+                Paragraph("Note", S["Table_Head"])
             ]]
             for ioc in ioc_hits:
                 ioc_data.append([
@@ -1319,11 +1480,11 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
             story.append(Spacer(1, 4*mm))
 
         ap_data = [[
-            Paragraph("#",          S["Body_Bold"]),
-            Paragraph("Tactic",     S["Body_Bold"]),
-            Paragraph("Stage",      S["Body_Bold"]),
-            Paragraph("Sev",        S["Body_Bold"]),
-            Paragraph("Techniques & Evidence", S["Body_Bold"]),
+            Paragraph("#",          S["Table_Head"]),
+            Paragraph("Tactic",     S["Table_Head"]),
+            Paragraph("Stage",      S["Table_Head"]),
+            Paragraph("Sev",        S["Table_Head"]),
+            Paragraph("Techniques & Evidence", S["Table_Head"]),
         ]]
         for st in attack_path.get("stages", []):
             sev = str(st.get("severity", "low")).lower()
@@ -1387,10 +1548,10 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
         hits = persona.get("hits", [])
         if hits:
             p_data = [[
-                Paragraph("Subject",  S["Body_Bold"]),
-                Paragraph("Type",     S["Body_Bold"]),
-                Paragraph("Source / Context", S["Body_Bold"]),
-                Paragraph("Snippet",  S["Body_Bold"]),
+                Paragraph("Subject",  S["Table_Head"]),
+                Paragraph("Type",     S["Table_Head"]),
+                Paragraph("Source / Context", S["Table_Head"]),
+                Paragraph("Snippet",  S["Table_Head"]),
             ]]
             for h in hits[:25]:
                 htype = str(h.get("type", "")).upper()
@@ -1445,10 +1606,10 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
             story.append(Spacer(1, 4*mm))
 
         v_data = [[
-            Paragraph("Vendor",      S["Body_Bold"]),
-            Paragraph("Criticality", S["Body_Bold"]),
-            Paragraph("Risk",        S["Body_Bold"]),
-            Paragraph("Findings",    S["Body_Bold"]),
+            Paragraph("Vendor",      S["Table_Head"]),
+            Paragraph("Criticality", S["Table_Head"]),
+            Paragraph("Risk",        S["Table_Head"]),
+            Paragraph("Findings",    S["Table_Head"]),
         ]]
         for v in supplier_risk.get("vendors", []):
             vsev = str(v.get("severity", "low")).lower()
@@ -1479,6 +1640,10 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
         ]))
         story.append(vt)
         story.append(Spacer(1, 6*mm))
+
+    # ── Appendix: Analyst pivots (links / strings only, no requests) ──
+    story.append(PageBreak())
+    story.extend(analyst_pivots_section(target, S))
 
     # Build document canvas with custom callback structure
     doc.build(story, onFirstPage=lambda c, d: header_footer(c, d, config, target),

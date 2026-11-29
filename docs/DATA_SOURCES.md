@@ -187,3 +187,66 @@ Sources (fetched 2026-11-28; "updated" dates as shown on each page):
 
 > **TODO (owner): verify terms before charging.** Check Censys's terms of service for
 > commercial use of Platform data in client reports.
+
+---
+
+# Data Sources: Optional keyed OSINT (`modules/hunter_module.py`, `modules/github_module.py`, `modules/securitytrails_module.py`)
+
+Each source runs only when its key is set. Without the key it makes no request, and the
+coverage box shows "Not checked: key not configured". Third-party lookups only: nothing is
+sent to the target. The shared HTTP helper is `modules/keyed_http.py`. It uses fixed hosts,
+never follows redirects (a 3xx is an error), sends keys **in headers only** (never in a
+URL), retries once with backoff on network errors and 5xx (SecurityTrails also on 429),
+and never fails the scan.
+
+| | Hunter.io | GitHub code search | SecurityTrails |
+|---|---|---|---|
+| Endpoint | `GET https://api.hunter.io/v2/email-count?domain=<d>`; `GET https://api.hunter.io/v2/domain-search?domain=<d>&type=generic&limit=<n>` | `GET https://api.github.com/search/code?q="<d>"&per_page=<n>` (Accept `application/vnd.github.text-match+json`) | `GET https://api.securitytrails.com/v1/domain/<d>/subdomains`; `GET https://api.securitytrails.com/v1/history/<d>/dns/a` |
+| Auth | `X-API-KEY` from `HUNTER_API_KEY` | `Authorization: Bearer` from `GITHUB_TOKEN` (code search requires auth) | `APIKEY` header from `SECURITYTRAILS_API_KEY` |
+| `source` value | `hunter_io` | `github_code_search` | `securitytrails` |
+| Data kept | Address **pattern**; total / personal / role **counts**; per-department counts; role addresses counted by local part (`info@`, `finance@`). **No personal address is requested or stored** (`type=generic`; any personal entry is dropped unread) | Repository name + URL, file path + URL (github.com links only), and the **type** of secret if a credential pattern matched. **Code fragments and secret values are never stored**: they are inspected in memory and discarded | Subdomain **count** (labels not stored); first page of A-record history: IPs, organisations, first/last seen (max 20) |
+| Scoring | Informational | A credential pattern in a match: **HIGH** ("Possible credential in public code…", value redacted). Otherwise an informational note | Informational |
+| Toggle | `modules.hunter` (on; needs key) | `modules.github` (on; needs key) | `modules.securitytrails` (on; needs key) |
+| Limits / timeout | `external_osint.hunter_max_role_results` (10); `timeouts.hunter` (15 s) | 1 request/scan, `external_osint.github_max_results` (30); `timeouts.github` (20 s) | 2 requests/scan, `external_osint.securitytrails_max_history` (20); `timeouts.securitytrails` (15 s) |
+| Errors mapped | 401 authentication failed; 403 rate limit; 429 usage limit reached | 401 authentication failed; 403/429 rate limit; 422 query rejected | 401/403 authentication failed; 429 rate limit |
+
+**Provider facts (official docs, fetched 2026-11-29):**
+- **Hunter.io** (https://hunter.io/api-documentation/v2, https://hunter.io/pricing):
+  - Auth via `api_key` parameter, `X-API-KEY` header or `Authorization: Bearer`.
+  - Domain Search: "15 requests per second and 500 requests per minute". "1 credit = 1 email
+    found via Domain Search"; "If no emails are found, no credits are used". Free plan: "50
+    credits per month", and limit + offset may not exceed 10.
+  - Email Count: rate limited to 15/s. Its credit cost is not stated.
+  - Errors: 401 "No valid API key was provided", 403 "You have reached the rate limit",
+    429 "You have reached your usage limit".
+- **GitHub** (https://docs.github.com/en/rest/search/search):
+  - "This endpoint requires you to authenticate and limits you to 10 requests per minute."
+  - "Only the default branch is considered", for files "smaller than 384 KB".
+  - Queries are limited to 256 characters.
+- **SecurityTrails** (https://docs.securitytrails.com/reference/list-subdomains-old-1,
+  https://docs.securitytrails.com/reference/dns-history-by-record-type-old-1; pages updated
+  2025-06-05):
+  - Base `https://api.securitytrails.com/v1/` ("`https` is mandatory"), `APIKEY` header.
+  - Errors: 401 "Invalid API key", 429 "API rate limit exceeded".
+  - The quota and requests-per-second limit are not stated on the pages read.
+
+## Safety controls
+- **Personal data:** Hunter results are reduced to the pattern and counts. Personal addresses
+  never reach the findings, JSON or report.
+- **Secrets:** GitHub fragments are pattern-checked and discarded. Only the secret type is
+  kept, and the report says "value redacted". Patterns cover: private key, AWS access key,
+  GitHub token, Slack token, Google API key, Stripe live key, connection string with password,
+  and quoted password/secret/API-key assignments. A match may be a placeholder or a revoked
+  key, so the finding asks for verification.
+- **Scope:** Hunter role addresses are kept only for the domain or its subdomains, and GitHub
+  links only for `https://github.com/`.
+
+## Commercial use: verify before charging
+
+> **TODO (owner): verify terms before charging** for each source:
+> - **Hunter.io:** check the Terms of Service on reuse of Hunter data in client reports. Credits
+>   are consumed per address found.
+> - **GitHub:** the API Terms and Acceptable Use Policies apply to automated searching of
+>   public code. Do not republish matched code.
+> - **SecurityTrails:** check plan terms (the free tier may be non-commercial) and the monthly
+>   quota for your plan.

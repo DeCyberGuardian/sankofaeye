@@ -42,6 +42,9 @@ SOURCES = [
     ("urlhaus",    "abuse.ch URLhaus"),
     ("threatfox",  "abuse.ch ThreatFox"),
     ("ransomware", "ransomware.live"),
+    ("hunter",     "Hunter.io"),
+    ("github",     "GitHub code search"),
+    ("securitytrails", "SecurityTrails"),
 ]
 LABELS = dict(SOURCES)
 LABELS["persona"] = "Persona monitoring (Ahmia)"

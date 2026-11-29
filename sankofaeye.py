@@ -40,6 +40,9 @@ import modules.ssl_module        as ssl_mod
 import modules.network_module    as network_mod
 import modules.history_module    as history_mod
 import modules.threatintel_module as threatintel_mod
+import modules.hunter_module     as hunter_mod
+import modules.github_module     as github_mod
+import modules.securitytrails_module as securitytrails_mod
 from reports.pdf_generator import generate as generate_pdf
 from utils.compliance_mapper import map_compliance
 from utils.sector import detect_sector, get_sector_profile, apply_sector_framing
@@ -185,6 +188,9 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None,
         "otx":        {"module": "otx", "status": "skipped", "error": None},
         "urlhaus":    {"module": "urlhaus", "status": "skipped", "error": None},
         "threatfox":  {"module": "threatfox", "status": "skipped", "error": None},
+        "hunter":     {"module": "hunter", "status": "skipped", "error": None},
+        "github":     {"module": "github", "status": "skipped", "error": None},
+        "securitytrails": {"module": "securitytrails", "status": "skipped", "error": None},
         "ransomware": {"module": "ransomware", "error": None,
                        "status": ("skipped" if modules_cfg.get("ransomware_live", False)
                                   else "disabled_licence")},
@@ -270,6 +276,29 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None,
         module_map["ransomware"] = (
             threatintel_mod.run_ransomware, (domain,),
             {"timeout": timeouts_cfg.get("ransomware_live", 20)},
+        )
+
+    # Optional keyed OSINT: each skips cleanly ("key not configured") without its key
+    ext_cfg = config.get("external_osint", {}) or {}
+    if modules_cfg.get("hunter", True):
+        module_map["hunter"] = (
+            hunter_mod.run, (domain,),
+            {"timeout": timeouts_cfg.get("hunter", 15),
+             "max_role_results": ext_cfg.get("hunter_max_role_results",
+                                             hunter_mod.MAX_ROLE_RESULTS)},
+        )
+    if modules_cfg.get("github", True):
+        module_map["github"] = (
+            github_mod.run, (domain,),
+            {"timeout": timeouts_cfg.get("github", 20),
+             "max_results": ext_cfg.get("github_max_results", github_mod.MAX_RESULTS)},
+        )
+    if modules_cfg.get("securitytrails", True):
+        module_map["securitytrails"] = (
+            securitytrails_mod.run, (domain,),
+            {"timeout": timeouts_cfg.get("securitytrails", 15),
+             "max_history": ext_cfg.get("securitytrails_max_history",
+                                        securitytrails_mod.MAX_HISTORY)},
         )
 
     # ── Run parallel modules ──────────────────────────────────
@@ -367,6 +396,9 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None,
         urlhaus=results["urlhaus"],
         threatfox=results["threatfox"],
         ransomware=results["ransomware"],
+        hunter=results["hunter"],
+        github=results["github"],
+        securitytrails=results["securitytrails"],
     )
     findings["network_preflight"] = preflight_res     # web result page reads this
 

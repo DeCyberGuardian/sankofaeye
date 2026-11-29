@@ -48,6 +48,12 @@ modules:
                            # makes ONE direct GET to the target (appears in their
                            # logs). Off by default. Enable only for domains you
                            # own or are authorised to assess.
+  # Optional keyed OSINT — each runs only with its key; without it coverage shows
+  # "Not checked: key not configured". Third-party lookups only. Verify terms
+  # (docs/DATA_SOURCES.md) before commercial use.
+  hunter: true           # Hunter.io: e-mail pattern + counts (HUNTER_API_KEY; 1 credit per role address found)
+  github: true           # GitHub code search: repos/files naming the domain (GITHUB_TOKEN; 1 request/scan)
+  securitytrails: true   # SecurityTrails: subdomain count + DNS A history (SECURITYTRAILS_API_KEY; 2 requests/scan)
 
 # ── Timeouts (seconds) ──────────────────────────────────────
 timeouts:
@@ -69,6 +75,9 @@ timeouts:
   urlhaus: 15            # per-request timeout (abuse.ch URLhaus, per host)
   threatfox: 15          # per-request timeout (abuse.ch ThreatFox)
   ransomware_live: 20    # per-request timeout (ransomware.live PRO)
+  hunter: 15             # per-request timeout (Hunter.io)
+  github: 20             # per-request timeout (GitHub code search)
+  securitytrails: 15     # per-request timeout (SecurityTrails)
 
 # ── Domain history ──────────────────────────────────────────
 history:
@@ -79,6 +88,12 @@ history:
 # ── Threat context ──────────────────────────────────────────
 threatintel:
   urlhaus_max_hosts: 10          # max hosts (apex, www, subdomains) looked up in URLhaus per scan
+
+# ── Optional keyed OSINT limits ──────────────────────────────
+external_osint:
+  hunter_max_role_results: 10    # Domain Search page size (Free plan max 10; 1 credit per address found)
+  github_max_results: 30         # code-search results kept (one request per scan)
+  securitytrails_max_history: 20 # A-record history entries kept (first page only)
 
 # ── Risk scoring weights ─────────────────────────────────────
 # Higher weight = more impact on overall risk score (0.0–1.0)

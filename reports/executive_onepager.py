@@ -324,6 +324,9 @@ def _S():
                                      alignment=TA_CENTER, leading=18),
         "finding_title": ParagraphStyle("ft", fontName="Helvetica-Bold",
                                         fontSize=8.5, textColor=C_TEXT, leading=12),
+        # Header cells on a dark table bar (TableStyle TEXTCOLOR doesn't reach Paragraphs)
+        "th": ParagraphStyle("th", fontName="Helvetica-Bold",
+                             fontSize=8.5, textColor=C_WHITE, leading=12),
         "finding_body": ParagraphStyle("fb", fontName="Helvetica",
                                        fontSize=8, textColor=C_TEXT, leading=12),
         "cta": ParagraphStyle("cta", fontName="Helvetica",
@@ -720,10 +723,10 @@ def generate(
         story.append(HRFlowable(width="100%", thickness=1,
                                  color=C_PRIMARY, spaceAfter=3))
         ef_rows = [[
-            Paragraph("#",        S["finding_title"]),
-            Paragraph("Finding",  S["finding_title"]),
-            Paragraph("Severity", S["finding_title"]),
-            Paragraph("What it means", S["finding_title"]),
+            Paragraph("#",        S["th"]),
+            Paragraph("Finding",  S["th"]),
+            Paragraph("Severity", S["th"]),
+            Paragraph("What it means", S["th"]),
         ]]
         for j, f in enumerate(extra_findings, start=4):
             sev = str(f.get("severity", "low"))

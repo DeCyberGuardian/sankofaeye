@@ -39,6 +39,9 @@ def aggregate(
     urlhaus=None,
     threatfox=None,
     ransomware=None,
+    hunter=None,
+    github=None,
+    securitytrails=None,
 ) -> dict:
     """
     Merge all module results into a unified findings dict.
@@ -145,6 +148,9 @@ def aggregate(
         "urlhaus":      (urlhaus or {}).get("status", "skipped"),
         "threatfox":    (threatfox or {}).get("status", "skipped"),
         "ransomware":   (ransomware or {}).get("status", "skipped"),
+        "hunter":       (hunter or {}).get("status", "skipped"),
+        "github":       (github or {}).get("status", "skipped"),
+        "securitytrails": (securitytrails or {}).get("status", "skipped"),
     }
 
     findings = {
@@ -253,6 +259,9 @@ def aggregate(
         "urlhaus":    urlhaus,
         "threatfox":  threatfox,
         "ransomware": ransomware,
+        "hunter":     hunter,
+        "github":     github,
+        "securitytrails": securitytrails,
     })
 
     # ── Threat context (allowlisted fields only) ─────────────
@@ -269,6 +278,20 @@ def aggregate(
         "threatfox":  _pick(threatfox, ("iocs", "source", "retrieved_at")),
         "ransomware": _pick(ransomware, ("matches", "attribution", "source",
                                          "retrieved_at")),
+    }
+
+    # ── Optional keyed OSINT (allowlisted fields only) ───────
+    # Hunter: pattern + counts only (no personal addresses). GitHub: repo/path/
+    # secret type only (never code or secret values). SecurityTrails: counts +
+    # A-record history.
+    findings["external_osint"] = {
+        "hunter":  _pick(hunter, ("pattern", "total", "personal_count", "generic_count",
+                                  "departments", "role_counts", "source", "retrieved_at")),
+        "github":  _pick(github, ("total_count", "matches", "secret_matches",
+                                  "incomplete_results", "source", "retrieved_at")),
+        "securitytrails": _pick(securitytrails, ("subdomain_count", "dns_history_a",
+                                                 "history_pages", "source",
+                                                 "retrieved_at")),
     }
 
     # ── Domain history (RDAP / crt.sh / Wayback CDX) ─────────
