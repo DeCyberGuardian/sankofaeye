@@ -55,6 +55,7 @@
   </div>
 
   <div id="result-section" style="display:none; margin-top:24px; text-align:center;">
+    <div class="alert alert-warning" id="network-warning" style="display:none; text-align:left;"></div>
     <div id="result-gauge" style="margin-bottom:16px;"></div>
     <a id="btn-full" href="#" class="btn btn-primary">Download Full Report</a>
     <a id="btn-exec" href="#" class="btn btn-gold" style="margin-left:8px;">Executive Summary</a>
@@ -99,7 +100,7 @@ function updateProgress(pct, message) {
   }
 }
 
-function showResult(score, rating) {
+function showResult(score, rating, provisional) {
   document.getElementById('status-icon').textContent = '✅';
   document.getElementById('status-text').textContent = 'Scan Complete';
   document.getElementById('status-detail').textContent = DOMAIN + ' — results ready';
@@ -113,6 +114,7 @@ function showResult(score, rating) {
       <div style="font-size:13px; font-weight:700; color:${col}; margin-top:4px;">
         ${rating.toUpperCase()}
       </div>
+      ${provisional ? '<div style="font-size:11px; font-weight:700; color:#757575; margin-top:2px;">Provisional</div>' : ''}
     </div>`;
 
   document.getElementById('btn-full').href =
@@ -132,13 +134,18 @@ function poll() {
   fetch(POLL_URL)
     .then(r => r.json())
     .then(data => {
-      const { status, progress, message, score, rating, error } = data;
+      const { status, progress, message, score, rating, provisional, warning, error } = data;
 
       updateProgress(progress || 0, message);
 
       if (status === 'complete') {
         clearInterval(pollInterval);
-        showResult(score, rating);
+        showResult(score, rating, provisional);
+        if (warning) {
+          const w = document.getElementById('network-warning');
+          w.textContent = '⚠ ' + warning;
+          w.style.display = 'block';
+        }
         updateProgress(100, 'All modules complete.');
       } else if (status === 'failed') {
         clearInterval(pollInterval);

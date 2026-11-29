@@ -15,8 +15,9 @@ SKIP_STATES   = {"skipped", "disabled", "unknown", "", "unsupported", "no_key",
 UNSUPPORTED_REASON = "no RDAP service for this TLD"
 NO_KEY_REASON      = "key not configured"
 LICENCE_REASON     = "disabled (licence approval pending)"
+DISABLED_REASON    = "disabled in config"
 # Reasons shown verbatim as "Not checked: <reason>" (no "<label> unavailable")
-FULL_NOTE_REASONS  = {UNSUPPORTED_REASON, NO_KEY_REASON, LICENCE_REASON}
+FULL_NOTE_REASONS  = {UNSUPPORTED_REASON, NO_KEY_REASON, LICENCE_REASON, DISABLED_REASON}
 # Fixed module-set reasons passed through verbatim (crt.sh sanity checks)
 PASSTHROUGH_REASONS = {"empty or invalid response",
                        "result inconsistent with observed certificates"}
@@ -82,7 +83,7 @@ def short_reason(status: str, error) -> str:
     if any(k in e for k in ("connection", "resolve", "dns", "unreachable", "ssl")):
         return "connection failed"
     if s in SKIP_STATES:
-        return "disabled in config" if not e else "not run"
+        return DISABLED_REASON if not e else "not run"
     return "request failed"
 
 
@@ -191,5 +192,8 @@ def not_checked_text(coverage: list, *keys) -> str:
     for k in keys:
         c = lookup(coverage, k)
         if c["state"] != "OK":
-            parts.append(f"{c['label']} unavailable ({c['reason'] or 'not run'})")
+            if c.get("reason") == DISABLED_REASON:
+                parts.append(f"{c['label']} {DISABLED_REASON}")
+            else:
+                parts.append(f"{c['label']} unavailable ({c['reason'] or 'not run'})")
     return "Not checked: " + "; ".join(parts) if parts else ""

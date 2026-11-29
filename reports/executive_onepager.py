@@ -47,6 +47,9 @@ from reportlab.platypus import Image as RLImage
 from utils.logger import SankofaLogger
 from utils.email_scorer import score_email_security
 from utils.brand import brand as brand_of, logo_path as brand_logo_path
+from utils.completeness import (
+    is_provisional, score_text, provisional_line, INCOMPLETE_TEXT,
+)
 
 log = SankofaLogger("exec_onepager")
 
@@ -172,7 +175,11 @@ def _plain_english(finding_title: str, detail: str = "", likelihood: str = "") -
 # ── Risk context sentences ──────────────────────────────────────────────────────
 # Translates a score + rating into a single sentence a board member understands.
 
-def _risk_context(score: int, rating: str) -> str:
+def _risk_context(score: int, rating: str, scoring: dict = None) -> str:
+    if is_provisional(scoring):
+        # Never reassure on an incomplete scan
+        return (f"Risk score: {score_text(scoring)}. {provisional_line(scoring)} "
+                f"{INCOMPLETE_TEXT}")
     if rating == "critical":
         return (
             f"A score of {score}/100 indicates critical exposure. "
@@ -201,11 +208,13 @@ def _risk_context(score: int, rating: str) -> str:
 
 # ── Drawings ───────────────────────────────────────────────────────────────────
 
-def _gauge(score: int, rating: str) -> Drawing:
+def _gauge(score: int, rating: str, provisional: bool = False) -> Drawing:
     # Sized to fit the 26 mm (~73 pt) metrics cell: ring on top, rating label
     # below the ring so long labels like "CRITICAL" are never clipped.
     W = H = 70
     cx, cy, r_out, r_in = W / 2, 41, 27, 19
+    if provisional:                 # smaller ring makes room for "Provisional"
+        cy, r_out, r_in = 46, 23, 16
     d  = Drawing(W, H)
     rc = RATING_COLOURS.get(rating.lower(), C_MUTED)
     bg = colors.HexColor("#E8E8E8")
@@ -217,8 +226,11 @@ def _gauge(score: int, rating: str) -> Drawing:
                  fillColor=rc, textAnchor="middle"))
     d.add(String(cx, cy - 10, "/100", fontSize=6, fontName="Helvetica",
                  fillColor=C_MUTED, textAnchor="middle"))
-    d.add(String(cx, 3, rating.upper(), fontSize=7, fontName="Helvetica-Bold",
-                 fillColor=rc, textAnchor="middle"))
+    d.add(String(cx, 11 if provisional else 3, rating.upper(), fontSize=7,
+                 fontName="Helvetica-Bold", fillColor=rc, textAnchor="middle"))
+    if provisional:
+        d.add(String(cx, 2, "Provisional", fontSize=6, fontName="Helvetica-Bold",
+                     fillColor=C_MUTED, textAnchor="middle"))
     return d
 
 
@@ -512,7 +524,7 @@ def generate(
         return [Paragraph(str(val), S["metric_v"]),
                 Paragraph(label,   S["metric_l"])]
 
-    gauge = _gauge(score, rating)
+    gauge = _gauge(score, rating, is_provisional(scoring))
 
     metrics_row = [
         [gauge],
@@ -544,7 +556,7 @@ def generate(
 
     # Risk context sentence
     story.append(Spacer(1, 2 * mm))
-    story.append(Paragraph(_risk_context(score, rating), S["muted"]))
+    story.append(Paragraph(_risk_context(score, rating, scoring), S["muted"]))
     story.append(Spacer(1, 3 * mm))
 
     # ── WHAT WE FOUND ────────────────────────────────────────────────────────

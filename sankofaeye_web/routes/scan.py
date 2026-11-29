@@ -14,6 +14,24 @@ from flask import Blueprint, render_template, request, redirect, \
                   url_for, flash, jsonify, current_app
 from flask_login import login_required, current_user
 
+from utils.completeness import from_json_file
+
+
+def network_warning(scan_data: dict) -> str:
+    """Preflight warning stored with the findings ("" when DNS TXT worked)."""
+    pf = ((scan_data or {}).get("findings") or {}).get("network_preflight") or {}
+    return "" if pf.get("ok", True) else (pf.get("warning") or "")
+
+
+def network_warning_for_path(path) -> str:
+    if not path or not os.path.exists(path):
+        return ""
+    try:
+        with open(path, "r") as f:
+            return network_warning(json.load(f))
+    except (OSError, ValueError):
+        return ""
+
 scan_bp = Blueprint("scan", __name__)
 
 
@@ -106,12 +124,16 @@ def _run_scan_worker(app, job_id: str, domain: str, user_id: int, output_dir: st
             # Read score from JSON
             risk_score  = None
             risk_rating = None
+            provisional = False
+            net_warning = ""
             if json_path and os.path.exists(json_path):
                 with open(json_path, "r") as jf:
                     scan_data   = json.load(jf)
                     scoring     = scan_data.get("scoring", {})
                     risk_score  = scoring.get("score")
                     risk_rating = scoring.get("rating")
+                    provisional = bool(scoring.get("provisional"))
+                    net_warning = network_warning(scan_data)
 
             # Update DB record
             job = ScanJob.query.get(job_id)
@@ -132,6 +154,8 @@ def _run_scan_worker(app, job_id: str, domain: str, user_id: int, output_dir: st
             JOBS[job_id]["exec_path"] = exec_path
             JOBS[job_id]["score"]     = risk_score
             JOBS[job_id]["rating"]    = risk_rating
+            JOBS[job_id]["provisional"] = provisional
+            JOBS[job_id]["warning"]   = net_warning
 
         except Exception as e:
             JOBS[job_id]["status"]  = "failed"
@@ -345,6 +369,8 @@ def scan_status(job_id):
             "message":  j.get("message", ""),
             "score":    j.get("score"),
             "rating":   j.get("rating"),
+            "provisional": bool(j.get("provisional")),
+            "warning":  j.get("warning", ""),
             "error":    j.get("error"),
         })
 
@@ -356,5 +382,7 @@ def scan_status(job_id):
         "message":  "Complete." if job.status == "complete" else job.error_msg or "",
         "score":    job.risk_score,
         "rating":   job.risk_rating,
+        "provisional": from_json_file(job.json_path)["provisional"],
+        "warning":  network_warning_for_path(job.json_path),
         "error":    job.error_msg,
     })

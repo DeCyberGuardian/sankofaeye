@@ -79,6 +79,12 @@ app.register_blueprint(api_bp)
 app.register_blueprint(admin_bp)
 
 
+def scan_completeness(job) -> dict:
+    """{"provisional": bool, "core_checks_failed": [...]} from a job's JSON."""
+    from utils.completeness import from_json_file
+    return from_json_file(getattr(job, "json_path", None))
+
+
 @app.context_processor
 def inject_globals():
     import os
@@ -86,9 +92,11 @@ def inject_globals():
     brand = load_brand()
     if not app.config["BILLING_ENABLED"]:
         return {"stripe_enabled": False, "stripe_pub_key": "",
-                "paystack_enabled": False, "brand": brand}
+                "paystack_enabled": False, "brand": brand,
+                "scan_completeness": scan_completeness}
     return {
         "brand":            brand,
+        "scan_completeness": scan_completeness,
         "stripe_enabled":   bool(os.getenv("STRIPE_SECRET_KEY")),
         "stripe_pub_key":   os.getenv("STRIPE_PUBLISHABLE_KEY", ""),
         "paystack_enabled": bool(os.getenv("PAYSTACK_SECRET_KEY")),

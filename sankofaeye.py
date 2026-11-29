@@ -23,6 +23,8 @@ from utils.logger import SankofaLogger
 from utils.validator import validate_domain
 from utils.aggregator import aggregate
 from utils.risk_scorer import score
+from utils.completeness import assess as assess_completeness
+from utils.network_preflight import preflight as network_preflight, NetworkPreflightError
 from utils.attack_path import build_attack_path
 from utils.supplier_risk import assess_suppliers, apply_bog_supplier_hook
 
@@ -81,6 +83,7 @@ def report_only(json_path: str, config: dict, output_dir: str) -> None:
         sys.exit(1)
 
     target = findings.get("target", "unknown")
+    scoring.update(assess_completeness(findings, config))
     log.info(f"[report-only] Target: {target} | Score: {scoring['score']}/100 {scoring['rating'].upper()}")
 
     os.makedirs(output_dir, exist_ok=True)
@@ -98,7 +101,8 @@ def report_only(json_path: str, config: dict, output_dir: str) -> None:
 
 
 
-def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> str:
+def run_scan(domain: str, config: dict, output_dir: str, sector: str = None,
+             strict_network: bool = False) -> str:
     """
     Full scan pipeline. Returns path to generated PDF.
 
@@ -117,6 +121,10 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
         level=config["output"]["log_level"],
     )
     log.banner(domain, config["brand"]["version"])
+
+    # ── Network preflight: can this network resolve TXT records? ──
+    # Fails → loud warning and continue; strict_network → abort before any module.
+    preflight_res = network_preflight(strict=strict_network, log=log)
 
     modules_cfg  = config.get("modules", {})
     timeouts_cfg = config.get("timeouts", {})
@@ -201,7 +209,7 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
             censys_mod.run, (domain,),
             {"timeout": timeouts_cfg.get("shodan", 30)},
         )
-    if modules_cfg.get("hibp", True):
+    if modules_cfg.get("hibp", False):
         module_map["hibp"] = (
             hibp_mod.run, (domain,),
             {"timeout": timeouts_cfg.get("hibp", 20)},
@@ -278,7 +286,7 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
                 log.error(f"Module [{key}] raised an exception: {e}")
 
     # ── HIBP re-run with harvested emails ─────────────────────
-    if modules_cfg.get("hibp", True) and results["harvester"].get("emails"):
+    if modules_cfg.get("hibp", False) and results["harvester"].get("emails"):
         results["hibp"] = hibp_mod.run(
             domain,
             emails=results["harvester"]["emails"],
@@ -358,10 +366,16 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None) -> 
         threatfox=results["threatfox"],
         ransomware=results["ransomware"],
     )
+    findings["network_preflight"] = preflight_res     # web result page reads this
 
     # ── Score ─────────────────────────────────────────────────
     risk_weights = config.get("risk_weights", {})
     scoring = score(findings, risk_weights)
+    # Provisional when a core check failed / was not run (config.core_checks)
+    scoring.update(assess_completeness(findings, config))
+    if scoring["provisional"]:
+        log.warning("Score is provisional — core check(s) not completed: "
+                    + ", ".join(scoring["core_checks_failed"]))
 
     # ── Sector resolution + framing ───────────────────────────
     # Use the supplied sector, else auto-detect from the domain.
@@ -654,6 +668,11 @@ Examples:
         "--report-only", dest="report_only", default=None, metavar="JSON_PATH",
         help="Regenerate PDF reports from an existing JSON findings file — no rescan",
     )
+    parser.add_argument(
+        "--strict-network", dest="strict_network", action="store_true",
+        help="Abort (exit 2) if this network cannot resolve DNS TXT records, "
+             "instead of warning and continuing with a provisional score",
+    )
     args = parser.parse_args()
 
     if not os.path.exists(args.config):
@@ -681,7 +700,11 @@ Examples:
         if not log_cli_scan(domain):  # blocked list, subdomains included
             print(f"[BLOCKED] {domain} — scanning is not available for this domain; skipping")
             continue
-        run_scan(domain, config, args.output)
+        try:
+            run_scan(domain, config, args.output, strict_network=args.strict_network)
+        except NetworkPreflightError:
+            print("[ABORTED] --strict-network: DNS TXT preflight failed; no scan was run.")
+            sys.exit(2)
 
 
 if __name__ == "__main__":

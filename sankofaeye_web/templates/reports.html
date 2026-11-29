@@ -31,6 +31,7 @@
         <td>
           {% set r = job.risk_rating or 'low' %}
           <span class="badge badge-{{ r }}">{{ job.risk_score }}/100 {{ r | upper }}</span>
+          {% if scan_completeness(job).provisional %}<span class="badge badge-provisional" title="Some core checks could not be completed">Provisional</span>{% endif %}
         </td>
         <td>
           <a href="{{ url_for('reports.view_findings', job_id=job.id) }}"

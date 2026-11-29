@@ -27,6 +27,9 @@ from utils.coverage import (
 )
 from utils.text import truncate_words
 from utils.brand import brand as brand_of, logo_path as brand_logo_path
+from utils.completeness import (
+    is_provisional, score_text, provisional_line, INCOMPLETE_TEXT,
+)
 from utils.compliance_mapper import status_label, compliance_footnotes
 from modules.network_module import exposed_host_stats
 from modules.history_module import pattern_rank, MAX_REPORT_ROWS
@@ -391,7 +394,7 @@ def severity_badge(severity: str) -> str:
     return labels.get(severity.lower(), severity.upper())
 
 
-def draw_risk_gauge(score: int, rating: str) -> Drawing:
+def draw_risk_gauge(score: int, rating: str, provisional: bool = False) -> Drawing:
     d = Drawing(160, 160)
     colour_map = {
         "critical": C_CRITICAL, "high": C_HIGH,
@@ -410,6 +413,9 @@ def draw_risk_gauge(score: int, rating: str) -> Drawing:
                  fillColor=C_MUTED, textAnchor="middle"))
     d.add(String(80, 44, rating.upper(), fontSize=9, fontName="Helvetica-Bold",
                  fillColor=ring_colour, textAnchor="middle"))
+    if provisional:
+        d.add(String(80, 7, "Provisional", fontSize=9, fontName="Helvetica-Bold",
+                     fillColor=C_MUTED, textAnchor="middle"))
     return d
 
 
@@ -585,15 +591,19 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
     story.append(cover_header)
     story.append(Spacer(1, 8*mm))
 
-    gauge = draw_risk_gauge(scoring["score"], scoring["rating"])
+    provisional = is_provisional(scoring)
+    gauge = draw_risk_gauge(scoring["score"], scoring["rating"], provisional)
     cover_score_table = Table(
         [[gauge, Table(
             [[Paragraph("Overall Risk Score", S["Section_H"])],
              [Paragraph(
-                f"<b>{scoring['score']}/100</b> — "
+                f"<b>{score_text(scoring)}</b> — "
                 f"<font color='#{scoring['colour'][1:]}'>"
                 f"{scoring['rating'].upper()}</font>",
-                S["Body"])],
+                S["Body"])]]
+            + ([[Paragraph(xml_escape(provisional_line(scoring)), S["Small"])]]
+               if provisional else [])
+            + [
              [Spacer(1, 2*mm)],
              [Paragraph(f"Total findings: <b>{scoring['finding_count']}</b>",
                         S["Body"])],
@@ -683,9 +693,14 @@ def generate(findings: dict, scoring: dict, config: dict, output_dir: str) -> st
         " ".join(n + "." for n in na_notes),
         "",
         f"The overall exposure risk is rated "
-        f"<b>{scoring['rating'].upper()} ({scoring['score']}/100)</b>. "
-        f"Immediate remediation is recommended for all Critical and High severity "
-        f"findings listed in this report.",
+        f"<b>{scoring['rating'].upper()} — {score_text(scoring)}</b>. "
+        + (f"{provisional_line(scoring)} {INCOMPLETE_TEXT} " if provisional else "")
+        + ("Immediate remediation is recommended for all Critical and High severity "
+           "findings listed in this report."
+           if any(str(f.get("severity", "")).lower() in ("critical", "high")
+                  for f in scoring.get("findings", []) or [])
+           else "No Critical or High findings were identified in the checks "
+                "that completed."),
     ]:
         story.append(Paragraph(line, S["Body"]))
     story.append(Spacer(1, 4*mm))

@@ -12,6 +12,11 @@
 
 {% block content %}
 
+{% set pf = ((data.findings if data else {}) or {}).network_preflight or {} %}
+{% if pf and pf.ok == false %}
+<div class="alert alert-warning">⚠ {{ pf.warning }}</div>
+{% endif %}
+
 <!-- Risk summary -->
 <div class="card" style="display:flex; gap:24px; align-items:center; flex-wrap:wrap;">
   {% if job.risk_score is not none %}
@@ -23,6 +28,11 @@
     <span class="badge badge-{{ r }}" style="margin-top:6px; display:inline-block;">
       {{ r | upper }}
     </span>
+    {% set sc = (data.scoring if data else {}) or {} %}
+    {% if sc.provisional %}
+    <div><span class="badge badge-provisional" style="margin-top:4px; display:inline-block;"
+          title="{{ sc.core_checks_failed | join(', ') }}">Provisional</span></div>
+    {% endif %}
   </div>
   {% endif %}
   <div style="flex:1;">
