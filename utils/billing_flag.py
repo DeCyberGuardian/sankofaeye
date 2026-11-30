@@ -79,6 +79,21 @@ def beta_daily_ai_query_limit() -> int:
     return _int("BETA_DAILY_AI_QUERY_LIMIT", "beta_daily_ai_query_limit", 5)
 
 
+def exec_exposure_enabled() -> bool:
+    """Executive exposure check master switch. Default off; env EXEC_EXPOSURE_ENABLED overrides."""
+    env = _env_bool("EXEC_EXPOSURE_ENABLED")
+    if env is not None:
+        return env
+    return bool(_yaml().get("exec_exposure_enabled", False))
+
+
+def operator_settings() -> dict:
+    """{"name", "privacy_contact"} from config.yaml `operator:` (empty strings if unset)."""
+    op = _yaml().get("operator") or {}
+    return {"name": str(op.get("name") or "").strip(),
+            "privacy_contact": str(op.get("privacy_contact") or "").strip()}
+
+
 def domain_daily_scan_limit() -> int:
     return _int("DOMAIN_DAILY_SCAN_LIMIT", "domain_daily_scan_limit", 3)
 

@@ -42,6 +42,10 @@ ENV_KEYS = [
     ("GITHUB_TOKEN", "create a fine-grained token (public repositories, read-only) at "
                      "github.com/settings/tokens"),
     ("SECURITYTRAILS_API_KEY", "create a key at securitytrails.com (API keys)"),
+    ("EXEC_HMAC_PEPPER", "needed only for the executive exposure check: generate one with "
+                         "python -c \"import secrets; print(secrets.token_hex(32))\" and add "
+                         "EXEC_HMAC_PEPPER=... to .env (keep it stable: changing it invalidates "
+                         "issued codes)"),
 ]
 
 CENSYS_BASE = "https://api.platform.censys.io"

@@ -33,6 +33,10 @@ os.environ.update({
     "BETA_DAILY_SCAN_LIMIT": "3",
     "DOMAIN_DAILY_SCAN_LIMIT": "3",
     "AUDIT_RETENTION_DAYS": "365",
+    # Executive exposure routes are registered for the web tests; the default-off
+    # behaviour is tested in a subprocess (tests/test_exec_onboarding.py).
+    "EXEC_EXPOSURE_ENABLED": "true",
+    "EXEC_HMAC_PEPPER": "test-pepper-0123456789abcdef",
 })
 
 # Stub the scan pipeline: routes/scan.py's worker does `from sankofaeye import run_scan`.

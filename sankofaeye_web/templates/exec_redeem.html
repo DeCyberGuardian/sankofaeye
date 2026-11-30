@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Executive exposure check{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div class="container">
+    <h1>Executive exposure check</h1>
+    <p>Enter the engagement code your account manager sent you to link this account to your company's engagement.</p>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="card" style="max-width:520px;">
+  <form method="POST" action="{{ url_for('exec_exposure.redeem') }}" autocomplete="off">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="form-group">
+      <label>Engagement code</label>
+      <input type="text" name="code" placeholder="SKE-XXXX-XXXX" maxlength="20" required
+             style="font-family:monospace;letter-spacing:1px;text-transform:uppercase;">
+    </div>
+    <button type="submit" class="btn btn-primary">Link my account</button>
+  </form>
+  <p style="font-size:12px;color:var(--muted);margin-top:12px;">After 5 incorrect codes, code entry is locked for 24 hours.</p>
+</div>
+{% endblock %}

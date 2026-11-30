@@ -162,3 +162,15 @@ beta_invite_code: ""              # non-empty = registration requires it; env BE
 # ── Domain controls / audit ─────────────────────────────────
 domain_daily_scan_limit: 3        # max scans of one domain per UTC day across all non-admin users
 audit_retention_days: 365         # scan_audit rows older than this are removed by purge_scan_audit() (not scheduled)
+
+# ── Executive exposure check (docs/EXEC_EXPOSURE_PLAN.md) ────
+# Master switch. false = none of its routes are registered and no e-mails are sent.
+# env EXEC_EXPOSURE_ENABLED overrides. Codes are hashed with env EXEC_HMAC_PEPPER
+# (required to issue codes).
+exec_exposure_enabled: false
+# The legal entity operating the service (data controller) and its privacy contact.
+# Both must be filled in — and confirmed by legal review — before the company flow
+# opens; while either is empty, companies see a "not available yet" message.
+operator:
+  name: ""
+  privacy_contact: ""

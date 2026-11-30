@@ -265,6 +265,14 @@ app.config["AI_QUERY_MODEL"] = AiQueryLog
 app.config["SCAN_AUDIT_MODEL"]     = ScanAudit
 app.config["BLOCKED_DOMAIN_MODEL"] = BlockedDomain
 
+# ── Executive exposure check (new tables only; routes only when enabled) ─────
+from exec_models import define_models as _define_exec_models
+app.config["EXEC_MODELS"] = _define_exec_models(db)
+app.config["EXEC_EXPOSURE_ENABLED"] = _bf.exec_exposure_enabled()
+if app.config["EXEC_EXPOSURE_ENABLED"]:
+    from routes.exec_exposure import exec_bp
+    app.register_blueprint(exec_bp)
+
 # Create any missing tables (e.g. ai_query_log) — existing tables are untouched.
 # No user is ever created here: accounts come from scripts/create_admin.py.
 with app.app_context():

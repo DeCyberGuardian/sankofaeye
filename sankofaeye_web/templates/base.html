@@ -255,9 +255,15 @@
     <li><a href="{{ url_for('api.api_settings') }}">API</a></li>  
     <li><span class="plan-badge">{% if config.BILLING_ENABLED %}{{ current_user.plan }}{% else %}Beta{% endif %}</span></li>
     <li><a href="{{ url_for('tracker.alert_settings') }}">🔔 Alerts</a></li>
+    {% if config.EXEC_EXPOSURE_ENABLED %}
+    <li><a href="{{ url_for('exec_exposure.engagement') }}">Executive check</a></li>
+    {% endif %}
     {% if current_user.is_admin %}
     <li><a href="{{ url_for('admin.audit') }}">Audit</a></li>
     <li><a href="{{ url_for('admin.blocked_domains') }}">Blocked</a></li>
+    {% if config.EXEC_EXPOSURE_ENABLED %}
+    <li><a href="{{ url_for('exec_exposure.admin_engagements') }}">Engagements</a></li>
+    {% endif %}
     {% endif %}
     <li><a href="{{ url_for('auth.logout') }}">Log out</a></li>
   </ul>

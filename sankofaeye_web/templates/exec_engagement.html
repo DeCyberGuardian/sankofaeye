@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Executive exposure check{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div class="container">
+    <h1>{{ eng.company_name }}: executive exposure check</h1>
+    <p>Engagement active until {{ eng.ends_at.strftime('%d %B %Y') }}. Up to {{ eng.max_executives }} executives. Operated by {{ operator.name }}.</p>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <h2>Step 1: verify your domain</h2>
+  {% if v.verified_at %}
+    <p><strong style="color:var(--green);">✓ {{ v.domain }} is verified</strong>
+       (since {{ v.verified_at.strftime('%d %B %Y') }}).
+       {% if v.last_outcome and v.last_outcome != 'verified' %}
+       <br><span style="color:var(--red);">The last re-check did not find the record. Keep the TXT record published: it is checked again before each batch of invitations.</span>
+       {% else %}
+       Keep the TXT record published: it is checked again before each batch of invitations.
+       {% endif %}
+    </p>
+  {% else %}
+    <p>To prove your company controls <strong>{{ v.domain }}</strong>, publish this DNS TXT record, then click <strong>Verify</strong>.</p>
+    <table>
+      <tbody>
+        <tr><th style="width:110px;">Type</th><td style="font-family:monospace;">TXT</td></tr>
+        <tr><th>Name / host</th><td style="font-family:monospace;">{{ record_host }}</td></tr>
+        <tr><th>Value</th><td style="font-family:monospace;word-break:break-all;">{{ record_value }}</td></tr>
+      </tbody>
+    </table>
+    <p style="font-size:12px;color:var(--muted);margin-top:8px;">
+      The same value on the domain itself (<span style="font-family:monospace;">{{ v.domain }}</span>) is also accepted.
+      This token expires on {{ v.expires_at.strftime('%d %B %Y') }}. Only this TXT record is looked up; nothing else is requested from your domain.
+    </p>
+  {% endif %}
+  <form method="POST" action="{{ url_for('exec_exposure.verify_domain') }}" style="margin-top:10px;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="btn btn-primary">{% if v.verified_at %}Re-check{% else %}Verify{% endif %}</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Step 2: invite executives</h2>
+  <p style="font-size:13px;color:var(--muted);">{% if v.verified_at %}Invitations will be available in the next release.{% else %}Available once your domain is verified.{% endif %}</p>
+</div>
+{% endblock %}

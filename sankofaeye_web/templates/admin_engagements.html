@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}Engagements{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div class="container">
+    <h1>Executive exposure engagements</h1>
+    <p>Issue an engagement code to a company after the contract is signed. The code is shown once and stored only as a keyed hash. Unused codes expire after 14 days, or at the end of the term if sooner.</p>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+{% if not pepper_ok %}
+<div class="alert alert-error">Codes cannot be issued: <code>EXEC_HMAC_PEPPER</code> is not set (at least 16 characters). Set it in the environment and restart.</div>
+{% endif %}
+{% if not operator_ok %}
+<div class="alert alert-warning">The company flow is blocked until <code>operator.name</code> and <code>operator.privacy_contact</code> are set in config.yaml.</div>
+{% endif %}
+
+{% if new_code %}
+<div class="card" style="border:2px solid var(--teal);">
+  <h2>Engagement code: copy it now</h2>
+  <p style="font-size:24px;font-weight:800;letter-spacing:2px;font-family:monospace;margin:8px 0;">{{ new_code }}</p>
+  <p style="font-size:12px;color:var(--muted);">This is the only time the code is shown. Send it to the company contact through a separate, trusted channel. If it is lost, revoke this engagement and create a new one.</p>
+</div>
+{% endif %}
+
+<div class="card">
+  <h2>Create an engagement</h2>
+  <form method="POST" action="{{ url_for('exec_exposure.admin_engagements') }}"
+        style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="form-group" style="margin-bottom:0;flex:1;min-width:180px;">
+      <label>Company name</label>
+      <input type="text" name="company_name" maxlength="200" required>
+    </div>
+    <div class="form-group" style="margin-bottom:0;flex:1;min-width:160px;">
+      <label>Primary domain</label>
+      <input type="text" name="primary_domain" placeholder="example.com.gh" required>
+    </div>
+    <div class="form-group" style="margin-bottom:0;width:120px;">
+      <label>Max executives</label>
+      <input type="number" name="max_executives" min="1" max="100" value="{{ defaults.max_executives }}" required>
+    </div>
+    <div class="form-group" style="margin-bottom:0;width:110px;">
+      <label>Term (days)</label>
+      <input type="number" name="term_days" min="1" max="365" value="{{ defaults.term_days }}" required>
+    </div>
+    <button type="submit" class="btn btn-primary" {% if not pepper_ok %}disabled{% endif %}>Create</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Engagements ({{ rows|length }})</h2>
+  {% if rows %}
+  <table>
+    <thead><tr><th>Company</th><th>Domain</th><th>Code</th><th>Status</th><th>Code expires (UTC)</th><th>Term ends (UTC)</th><th>Max</th><th></th></tr></thead>
+    <tbody>
+      {% for e, status in rows %}
+      <tr>
+        <td><strong>{{ e.company_name }}</strong></td>
+        <td>{{ e.primary_domain }}</td>
+        <td style="font-family:monospace;">…{{ e.code_last4 }}</td>
+        <td>{{ status | replace('_', ' ') }}</td>
+        <td style="white-space:nowrap;">{% if e.redeemed_at %}redeemed {{ e.redeemed_at.strftime('%Y-%m-%d') }}{% else %}{{ e.code_expires_at.strftime('%Y-%m-%d %H:%M') }}{% endif %}</td>
+        <td style="white-space:nowrap;">{{ e.ends_at.strftime('%Y-%m-%d') }}</td>
+        <td>{{ e.max_executives }}</td>
+        <td>
+          {% if status not in ('revoked', 'ended') %}
+          <form method="POST" action="{{ url_for('exec_exposure.admin_revoke', eng_id=e.id) }}"
+                onsubmit="return confirm({{ ('Revoke the engagement for ' ~ e.company_name ~ '?') | tojson | forceescape }});" style="display:inline;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="btn btn-danger btn-sm">Revoke</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p style="font-size:13px;color:var(--muted);">No engagements yet.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Recent audit events</h2>
+  {% if events %}
+  <table>
+    <thead><tr><th>Time (UTC)</th><th>Actor</th><th>Engagement</th><th>Event</th><th>Outcome</th></tr></thead>
+    <tbody>
+      {% for a in events %}
+      <tr>
+        <td style="white-space:nowrap;">{{ a.created_at.strftime('%Y-%m-%d %H:%M:%S') }}</td>
+        <td>{{ a.actor_type }}{% if a.actor_ref %} ({{ a.actor_ref }}){% endif %}</td>
+        <td>{{ a.engagement_id or '—' }}</td>
+        <td>{{ a.event }}</td>
+        <td>{{ a.outcome or '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p style="font-size:13px;color:var(--muted);">No events yet.</p>
+  {% endif %}
+</div>
+{% endblock %}
