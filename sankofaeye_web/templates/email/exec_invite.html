@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html><body style="font-family:Arial,Helvetica,sans-serif;color:#212121;line-height:1.55;max-width:560px;">
+<p>Hi {{ name }},</p>
+<p>{{ company }} has asked {{ operator }} to check whether staff work emails appear in known data breaches or criminal "infostealer" logs, so leaked passwords can be changed before someone misuses them.</p>
+<p>We'll check only <strong>{{ email }}</strong>. We won't look at your personal accounts, social media, phone or home address.</p>
+<p>You'll see your own results. {{ company }} sees only a group summary, unless you choose to share yours.</p>
+<p>
+  <a href="{{ yes_url }}" style="display:inline-block;background:#008080;color:#ffffff;padding:10px 16px;border-radius:5px;text-decoration:none;font-weight:bold;">Yes, check my email</a>
+  &nbsp;
+  <a href="{{ no_url }}" style="display:inline-block;background:#ffffff;color:#212121;padding:9px 15px;border:1px solid #bdbdbd;border-radius:5px;text-decoration:none;">No thanks</a>
+</p>
+<p>&#9744; Share my risk level (not the details) with {{ company }}<br>
+<span style="color:#616161;font-size:13px;">You can tick this on the page that opens.</span></p>
+<p style="color:#616161;font-size:13px;">This link expires in {{ days }} days. <a href="{{ privacy_url }}">Privacy notice</a></p>
+</body></html>

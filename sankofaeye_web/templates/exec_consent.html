@@ -1,0 +1,24 @@
+{% extends "exec_token_base.html" %}
+{% block title %}Can we check your work email for leaked passwords?{% endblock %}
+{% block content %}
+<h1>Can we check your work email for leaked passwords?</h1>
+<p>Hi {{ name }},</p>
+<p>{{ eng.company_name }} has asked {{ op.name }} to check whether staff work emails appear in known data breaches or criminal "infostealer" logs, so leaked passwords can be changed before someone misuses them.</p>
+<p>We'll check only <strong>{{ email }}</strong>. We won't look at your personal accounts, social media, phone or home address.</p>
+<p>You'll see your own results. {{ eng.company_name }} sees only a group summary, unless you choose to share yours.</p>
+
+<form method="POST">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <label class="check">
+    <input type="checkbox" name="share" value="1">
+    <span>Share my risk level (not the details) with {{ eng.company_name }}</span>
+  </label>
+  <div class="actions">
+    <button type="submit" name="decision" value="yes"
+            class="btn {% if choice == 'no' %}btn-secondary{% else %}btn-primary{% endif %}">Yes, check my email</button>
+    <button type="submit" name="decision" value="no"
+            class="btn {% if choice == 'no' %}btn-primary{% else %}btn-secondary{% endif %}">No thanks</button>
+  </div>
+</form>
+<p class="muted">If you choose "No thanks", {{ eng.company_name }} is not told; it only sees how many people haven't completed. This link can be used once. <a href="/exec/privacy">Privacy notice</a></p>
+{% endblock %}

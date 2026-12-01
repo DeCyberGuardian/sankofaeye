@@ -1,0 +1,10 @@
+Hi {{ name }},
+
+Thank you for confirming the executive exposure check for {{ company }}.
+
+Follow progress (group counts only) here until {{ ends }}:
+{{ url }}
+
+Keep this link private: anyone with it can see the group counts.
+
+{{ operator }}

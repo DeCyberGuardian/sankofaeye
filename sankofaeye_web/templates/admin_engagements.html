@@ -5,22 +5,48 @@
 <div class="page-header">
   <div class="container">
     <h1>Executive exposure engagements</h1>
-    <p>Issue an engagement code to a company after the contract is signed. The code is shown once and stored only as a keyed hash. Unused codes expire after 14 days, or at the end of the term if sooner.</p>
+    <p>By default you set up the engagement and the company contact authorises it with one click from their work mailbox. Executives are e-mailed only after that, and nothing is checked unless each executive consents.</p>
   </div>
 </div>
 {% endblock %}
 
+{% macro btn(endpoint, eng_id, token, label, cls='btn-outline', disabled=False, confirm=None) -%}
+<form method="POST" action="{{ url_for(endpoint, eng_id=eng_id) }}" style="display:inline;"
+      {% if confirm %}onsubmit="return confirm({{ confirm | tojson | forceescape }});"{% endif %}>
+  <input type="hidden" name="csrf_token" value="{{ token }}">
+  <button type="submit" class="btn btn-sm {{ cls }}" {% if disabled %}disabled{% endif %}>{{ label }}</button>
+</form>
+{%- endmacro %}
+
 {% block content %}
+{% for a in alerts %}
+<div class="alert alert-error" style="display:flex;justify-content:space-between;gap:12px;align-items:center;">
+  <span><strong>Alert:</strong> {{ a.message }} <span style="font-size:12px;">({{ a.created_at.strftime('%Y-%m-%d %H:%M') }} UTC)</span></span>
+  <form method="POST" action="{{ url_for('exec_exposure.admin_ack_alert', alert_id=a.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="btn btn-sm">Acknowledge</button>
+  </form>
+</div>
+{% endfor %}
+{% if code_entry_paused %}
+<div class="alert alert-error"><strong>Code entry is paused for everyone:</strong> more than the allowed number of failed engagement-code attempts in the last hour (possible guessing attack). It resumes automatically after an hour.</div>
+{% endif %}
 {% if not pepper_ok %}
-<div class="alert alert-error">Codes cannot be issued: <code>EXEC_HMAC_PEPPER</code> is not set (at least 16 characters). Set it in the environment and restart.</div>
+<div class="alert alert-error">Engagements cannot be created: <code>EXEC_HMAC_PEPPER</code> is not set (at least 16 characters). Set it in the environment and restart.</div>
 {% endif %}
 {% if not operator_ok %}
-<div class="alert alert-warning">The company flow is blocked until <code>operator.name</code> and <code>operator.privacy_contact</code> are set in config.yaml.</div>
+<div class="alert alert-warning">The company flow and all e-mails are blocked until <code>OPERATOR_NAME</code> and <code>OPERATOR_PRIVACY_CONTACT</code> (env) or <code>operator.name</code> / <code>operator.privacy_contact</code> (config) are set.</div>
 {% endif %}
+{% if blockers %}
+<div class="alert alert-warning"><strong>E-mail sending is blocked:</strong> {{ blockers | join('; ') }}.</div>
+{% endif %}
+{% for e in errors %}
+<div class="alert alert-error">{{ e }}</div>
+{% endfor %}
 
 {% if new_code %}
 <div class="card" style="border:2px solid var(--teal);">
-  <h2>Engagement code: copy it now</h2>
+  <h2>Self-service engagement code: copy it now</h2>
   <p style="font-size:24px;font-weight:800;letter-spacing:2px;font-family:monospace;margin:8px 0;">{{ new_code }}</p>
   <p style="font-size:12px;color:var(--muted);">This is the only time the code is shown. Send it to the company contact through a separate, trusted channel. If it is lost, revoke this engagement and create a new one.</p>
 </div>
@@ -28,57 +54,100 @@
 
 <div class="card">
   <h2>Create an engagement</h2>
-  <form method="POST" action="{{ url_for('exec_exposure.admin_engagements') }}"
-        style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
+  <form method="POST" action="{{ url_for('exec_exposure.admin_engagements') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <div class="form-group" style="margin-bottom:0;flex:1;min-width:180px;">
-      <label>Company name</label>
-      <input type="text" name="company_name" maxlength="200" required>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;">
+      <div class="form-group" style="flex:1;min-width:180px;">
+        <label>Company name</label>
+        <input type="text" name="company_name" maxlength="200" value="{{ form.company_name }}" required>
+      </div>
+      <div class="form-group" style="flex:1;min-width:160px;">
+        <label>Primary domain</label>
+        <input type="text" name="primary_domain" placeholder="bog.gov.gh" value="{{ form.primary_domain }}" required>
+      </div>
+      <div class="form-group" style="width:120px;">
+        <label>Max executives</label>
+        <input type="number" name="max_executives" min="1" max="100" value="{{ form.max_executives or defaults.max_executives }}" required>
+      </div>
+      <div class="form-group" style="width:110px;">
+        <label>Term (days)</label>
+        <input type="number" name="term_days" min="1" max="365" value="{{ form.term_days or defaults.term_days }}" required>
+      </div>
     </div>
-    <div class="form-group" style="margin-bottom:0;flex:1;min-width:160px;">
-      <label>Primary domain</label>
-      <input type="text" name="primary_domain" placeholder="example.com.gh" required>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;">
+      <div class="form-group" style="flex:1;min-width:180px;">
+        <label>Contact name</label>
+        <input type="text" name="contact_name" maxlength="80" value="{{ form.contact_name }}">
+      </div>
+      <div class="form-group" style="flex:1;min-width:200px;">
+        <label>Contact work e-mail (on the domain above)</label>
+        <input type="email" name="contact_email" value="{{ form.contact_email }}">
+      </div>
     </div>
-    <div class="form-group" style="margin-bottom:0;width:120px;">
-      <label>Max executives</label>
-      <input type="number" name="max_executives" min="1" max="100" value="{{ defaults.max_executives }}" required>
+    <div class="form-group">
+      <label>Executive work e-mails: one per line or comma-separated (<code>Name &lt;email&gt;</code> is fine)</label>
+      <textarea name="executives" rows="5" style="width:100%;font-family:monospace;">{{ form.executives }}</textarea>
+      <p style="font-size:12px;color:var(--muted);margin-top:4px;">Must be on the engagement domain or its subdomains. Personal (free-mail) addresses are rejected. Duplicates are removed.</p>
     </div>
-    <div class="form-group" style="margin-bottom:0;width:110px;">
-      <label>Term (days)</label>
-      <input type="number" name="term_days" min="1" max="365" value="{{ defaults.term_days }}" required>
-    </div>
-    <button type="submit" class="btn btn-primary" {% if not pepper_ok %}disabled{% endif %}>Create</button>
+    <label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-bottom:12px;">
+      <input type="checkbox" name="mode" value="self_service" {% if form.mode == 'self_service' %}checked{% endif %}>
+      Alternative: issue a self-service code instead (the company signs in, verifies its domain by DNS and invites executives itself; contact and executive fields are ignored)
+    </label>
+    <button type="submit" class="btn btn-primary" {% if not pepper_ok %}disabled{% endif %}>Create &amp; send</button>
   </form>
 </div>
 
 <div class="card">
   <h2>Engagements ({{ rows|length }})</h2>
   {% if rows %}
-  <table>
-    <thead><tr><th>Company</th><th>Domain</th><th>Code</th><th>Status</th><th>Code expires (UTC)</th><th>Term ends (UTC)</th><th>Max</th><th></th></tr></thead>
-    <tbody>
-      {% for e, status in rows %}
-      <tr>
-        <td><strong>{{ e.company_name }}</strong></td>
-        <td>{{ e.primary_domain }}</td>
-        <td style="font-family:monospace;">…{{ e.code_last4 }}</td>
-        <td>{{ status | replace('_', ' ') }}</td>
-        <td style="white-space:nowrap;">{% if e.redeemed_at %}redeemed {{ e.redeemed_at.strftime('%Y-%m-%d') }}{% else %}{{ e.code_expires_at.strftime('%Y-%m-%d %H:%M') }}{% endif %}</td>
-        <td style="white-space:nowrap;">{{ e.ends_at.strftime('%Y-%m-%d') }}</td>
-        <td>{{ e.max_executives }}</td>
-        <td>
-          {% if status not in ('revoked', 'ended') %}
-          <form method="POST" action="{{ url_for('exec_exposure.admin_revoke', eng_id=e.id) }}"
-                onsubmit="return confirm({{ ('Revoke the engagement for ' ~ e.company_name ~ '?') | tojson | forceescape }});" style="display:inline;">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button type="submit" class="btn btn-danger btn-sm">Revoke</button>
-          </form>
-          {% endif %}
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
+  {% for r in rows %}
+  {% set e = r.e %}
+  <div style="border:1px solid var(--border);border-radius:6px;padding:14px;margin-bottom:12px;">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+      <div>
+        <strong>{{ e.company_name }}</strong> · {{ e.primary_domain }}
+        <span style="font-size:12px;color:var(--muted);"> · {{ r.status | replace('_', ' ') }} · ends {{ e.ends_at.strftime('%Y-%m-%d') }} · max {{ e.max_executives }}</span>
+      </div>
+      <div style="font-size:12px;color:var(--muted);">
+        {{ 'Operator-managed' if r.flow == 'operator_managed' else 'Self-service (code …' ~ e.code_last4 ~ ')' }}
+        · verified by: <strong>{{ r.method or '—' }}</strong>
+      </div>
+    </div>
+    <div style="font-size:13px;margin:8px 0;">
+      {% if r.flow == 'operator_managed' %}
+        Contact confirmed: <strong>{{ 'yes' if r.contact_confirmed else 'no' }}</strong>
+        {% if r.awaiting_contact and r.contact_confirmed %}(a new batch awaits confirmation){% endif %}
+        {% if r.contact_send_failed %}<span style="color:var(--red);"> · contact e-mail failed</span>{% endif %} ·
+      {% endif %}
+      Invited <strong>{{ r.counts.invited }}</strong> · completed <strong>{{ r.counts.completed }}</strong> · not completed <strong>{{ r.counts.not_completed }}</strong>
+      <span style="color:var(--muted);">
+        {% if r.counts.awaiting_authorisation %} · awaiting contact {{ r.counts.awaiting_authorisation }}{% endif %}
+        {% if r.counts.queued %} · queued {{ r.counts.queued }}{% endif %}
+        {% if r.counts.sending %} · sending {{ r.counts.sending }} <span class="muted">(if this doesn't clear, it becomes "send failed" after the stuck limit and can be retried)</span>{% endif %}
+        {% if r.counts.send_failed %}<span style="color:var(--red);"> · send failed {{ r.counts.send_failed }}</span>{% endif %}
+      </span>
+    </div>
+    {% if r.status not in ('revoked', 'ended') %}
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-start;">
+      {% if r.flow == 'operator_managed' %}
+        {% if r.contact_send_failed %}{{ btn('exec_exposure.admin_retry_contact', e.id, csrf_token, 'Retry contact e-mail') }}{% endif %}
+        {{ btn('exec_exposure.admin_resend_contact', e.id, csrf_token, 'Resend contact e-mail' ~ (' (used)' if r.contact_resent else ' (once)'), disabled=r.contact_resent) }}
+      {% endif %}
+      {{ btn('exec_exposure.admin_resend_invites', e.id, csrf_token, 'Resend to non-responders' ~ (' (used)' if r.invites_resent else ' (once)'), disabled=r.invites_resent) }}
+      {{ btn('exec_exposure.admin_send_queued', e.id, csrf_token, 'Send queued') }}
+      {% if r.counts.send_failed %}{{ btn('exec_exposure.admin_retry_failed', e.id, csrf_token, 'Retry failed') }}{% endif %}
+      {{ btn('exec_exposure.admin_revoke', e.id, csrf_token, 'Revoke', 'btn-danger', confirm='Revoke the engagement for ' ~ e.company_name ~ '?') }}
+    </div>
+    {% if r.flow == 'operator_managed' %}
+    <form method="POST" action="{{ url_for('exec_exposure.admin_add_executives', eng_id=e.id) }}" style="margin-top:8px;display:flex;gap:6px;align-items:flex-start;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <textarea name="executives" rows="2" placeholder="Add executives (needs a fresh contact confirmation)" style="flex:1;font-family:monospace;font-size:12px;"></textarea>
+      <button type="submit" class="btn btn-sm btn-outline">Add executives</button>
+    </form>
+    {% endif %}
+    {% endif %}
+  </div>
+  {% endfor %}
   {% else %}
   <p style="font-size:13px;color:var(--muted);">No engagements yet.</p>
   {% endif %}

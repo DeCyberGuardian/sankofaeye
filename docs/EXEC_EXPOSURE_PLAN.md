@@ -77,6 +77,26 @@ and the privacy policy. They must be filled in before any notice version is publ
 
 ## 4. End-to-end flow
 
+**Update 2026-11-30: the operator-managed flow is the default.** Built in phase D2:
+
+1. Operator staff create the engagement on `/admin/engagements`. They enter the company
+   contact's work address and the executives' work addresses. All addresses must be on the
+   engagement domain or its subdomains. Free-mail addresses and bare public suffixes such as
+   `gov.gh` are rejected.
+2. The contact receives **one** e-mail listing the addresses, with a single-use 7-day link.
+   - **"Confirm and authorise"** records the authorisation: time, notice version and IP hash.
+     It also marks the domain verified by `contact_mailbox`.
+   - **"This is wrong"** cancels the engagement, sends nothing to anyone, and alerts the
+     operator.
+3. Only after confirmation are the consent e-mails sent to the executives. The contact receives
+   a progress link that shows counts only.
+
+The code + DNS TXT route below remains as an optional **self-service** alternative, with
+verification method `dns_txt` and the TXT record re-checked before each invite batch. Every
+e-mailed link is built from `PUBLIC_BASE_URL`.
+
+The self-service flow:
+
 ```
 Operator staff ──issues──▶ engagement code (shown once)
                                   │

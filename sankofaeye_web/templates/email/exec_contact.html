@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><body style="font-family:Arial,Helvetica,sans-serif;color:#212121;line-height:1.55;max-width:560px;">
+<p>Hi {{ name }},</p>
+<p>{{ operator }} has been asked to run an executive exposure check for <strong>{{ company }}</strong> ({{ domain }}).</p>
+<p>If you confirm, each of these work addresses will receive an e-mail asking for <strong>their own consent</strong>. Nothing is checked about anyone unless they agree:</p>
+<ul>{% for a in addresses %}<li>{{ a }}</li>{% endfor %}</ul>
+<p><a href="{{ url }}" style="display:inline-block;background:#008080;color:#ffffff;padding:10px 16px;border-radius:5px;text-decoration:none;font-weight:bold;">Review and confirm</a></p>
+<p>Each person sees their own results. {{ company }} sees only a group summary, unless an executive chooses to share theirs.</p>
+<p style="color:#616161;font-size:13px;">This link can be used once and expires in {{ days }} days. If you did not expect this e-mail, choose "This is wrong" on that page and nobody will be contacted.<br>
+<a href="{{ privacy_url }}">Privacy notice</a> · Questions: {{ privacy_contact }}</p>
+</body></html>

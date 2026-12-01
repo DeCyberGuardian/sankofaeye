@@ -1,0 +1,15 @@
+{% extends "exec_token_base.html" %}
+{% block title %}Progress: {{ eng.company_name }}{% endblock %}
+{% block content %}
+<h1>{{ eng.company_name }}: executive exposure check</h1>
+<p class="muted">Group counts only. Who has or hasn't responded is never shown. Engagement runs until {{ eng.ends_at.strftime('%d %B %Y') }}.</p>
+<div class="counts">
+  <div class="count"><b>{{ counts.invited }}</b>invited</div>
+  <div class="count"><b>{{ counts.completed }}</b>completed</div>
+  <div class="count"><b>{{ counts.not_completed }}</b>not completed</div>
+</div>
+{% if counts.awaiting_authorisation %}
+<p class="muted">{{ counts.awaiting_authorisation }} more address(es) are waiting for your confirmation e-mail.</p>
+{% endif %}
+<p class="muted">"Not completed" includes anyone who hasn't replied and anyone who chose not to take part; the two are never distinguished. A group summary of risk levels will appear here once results are available.</p>
+{% endblock %}

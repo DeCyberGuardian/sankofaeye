@@ -71,7 +71,111 @@ def define_models(db):
         outcome       = db.Column(db.String(32), nullable=True)
         detail        = db.Column(db.String(300), nullable=True)    # fixed, non-personal text
 
+    # ── Phase D2 (new tables only; the D1 tables above are unchanged) ──
+
+    class ExecEngagementFlow(db.Model):
+        """operator_managed (default) or self_service (D1 code + DNS)."""
+        __tablename__ = "exec_engagement_flows"
+        id                  = db.Column(db.Integer, primary_key=True)
+        engagement_id       = db.Column(db.Integer, db.ForeignKey("exec_engagements.id"),
+                                        nullable=False, unique=True)
+        flow                = db.Column(db.String(20), nullable=False)
+        verification_method = db.Column(db.String(20), nullable=True)  # contact_mailbox / dns_txt
+        verified_at         = db.Column(db.DateTime, nullable=True)
+
+    class ExecContact(db.Model):
+        """The company contact for an operator-managed engagement (encrypted)."""
+        __tablename__ = "exec_contacts"
+        id                      = db.Column(db.Integer, primary_key=True)
+        engagement_id           = db.Column(db.Integer, db.ForeignKey("exec_engagements.id"),
+                                            nullable=False, unique=True)
+        name_enc                = db.Column(db.Text, nullable=True)
+        email_enc               = db.Column(db.Text, nullable=False)
+        email_hmac              = db.Column(db.String(64), nullable=False)
+        status_token_hmac       = db.Column(db.String(64), nullable=True, unique=True)
+        status_token_expires_at = db.Column(db.DateTime, nullable=True)
+        resent                  = db.Column(db.Boolean, nullable=False, default=False)
+        created_at              = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    class ExecContactRequest(db.Model):
+        """One authorisation request (a batch of addresses). Single-use, expiring."""
+        __tablename__ = "exec_contact_requests"
+        id             = db.Column(db.Integer, primary_key=True)
+        engagement_id  = db.Column(db.Integer, db.ForeignKey("exec_engagements.id"),
+                                   nullable=False, index=True)
+        token_hmac     = db.Column(db.String(64), nullable=True, unique=True)
+        created_at     = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+        expires_at     = db.Column(db.DateTime, nullable=True)
+        sent_at        = db.Column(db.DateTime, nullable=True)
+        send_error     = db.Column(db.String(120), nullable=True)
+        used_at        = db.Column(db.DateTime, nullable=True)
+        decision       = db.Column(db.String(12), nullable=True)      # confirmed / rejected
+        notice_version = db.Column(db.String(32), nullable=True)
+        ip_hash        = db.Column(db.String(64), nullable=True)
+
+    class ExecInvite(db.Model):
+        """
+        pending_authorisation → queued → sending → sent → consented / declined
+                                           └→ send_failed (admin retries)   cancelled
+        Per-invite status is never shown to the company.
+        """
+        __tablename__ = "exec_invites"
+        __table_args__ = (db.UniqueConstraint("engagement_id", "email_hmac"),)
+        id                 = db.Column(db.Integer, primary_key=True)
+        engagement_id      = db.Column(db.Integer, db.ForeignKey("exec_engagements.id"),
+                                       nullable=False, index=True)
+        contact_request_id = db.Column(db.Integer, db.ForeignKey("exec_contact_requests.id"),
+                                       nullable=True)
+        email_hmac         = db.Column(db.String(64), nullable=False)
+        email_enc          = db.Column(db.Text, nullable=False)
+        name_enc           = db.Column(db.Text, nullable=True)
+        status             = db.Column(db.String(24), nullable=False, index=True)
+        token_hmac         = db.Column(db.String(64), nullable=True, unique=True)
+        token_expires_at   = db.Column(db.DateTime, nullable=True)
+        sending_started_at = db.Column(db.DateTime, nullable=True)
+        sent_at            = db.Column(db.DateTime, nullable=True)
+        send_attempts      = db.Column(db.Integer, nullable=False, default=0)
+        last_error         = db.Column(db.String(120), nullable=True)
+        resent             = db.Column(db.Boolean, nullable=False, default=False)
+        created_at         = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    class ExecConsent(db.Model):
+        __tablename__ = "exec_consents"
+        id             = db.Column(db.Integer, primary_key=True)
+        invite_id      = db.Column(db.Integer, db.ForeignKey("exec_invites.id"),
+                                   nullable=False, unique=True)
+        decision       = db.Column(db.String(12), nullable=False)    # consented / declined
+        share_tier     = db.Column(db.Boolean, nullable=False, default=False)
+        notice_version = db.Column(db.String(32), nullable=False)
+        ip_hash        = db.Column(db.String(64), nullable=True)
+        decided_at     = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    class ExecEmailLog(db.Model):
+        """Rate limiting + sending audit. Recipient as keyed hash only."""
+        __tablename__ = "exec_email_log"
+        id             = db.Column(db.Integer, primary_key=True)
+        engagement_id  = db.Column(db.Integer, nullable=True, index=True)
+        kind           = db.Column(db.String(16), nullable=False)   # contact / invite / admin_alert
+        recipient_hmac = db.Column(db.String(64), nullable=True)
+        status         = db.Column(db.String(8), nullable=False)    # sent / failed
+        error          = db.Column(db.String(120), nullable=True)
+        created_at     = db.Column(db.DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    class ExecAdminAlert(db.Model):
+        """Banner on /admin/engagements until acknowledged (e.g. contact said "This is wrong")."""
+        __tablename__ = "exec_admin_alerts"
+        id              = db.Column(db.Integer, primary_key=True)
+        engagement_id   = db.Column(db.Integer, nullable=True)
+        kind            = db.Column(db.String(32), nullable=False)
+        message         = db.Column(db.String(300), nullable=False)
+        created_at      = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+        acknowledged_at = db.Column(db.DateTime, nullable=True)
+        acknowledged_by = db.Column(db.String(120), nullable=True)
+
     return types.SimpleNamespace(
         Engagement=ExecEngagement, Member=ExecEngagementMember,
         DomainVerification=ExecDomainVerification, RedeemAttempt=ExecRedeemAttempt,
-        Audit=ExecExposureAudit)
+        Audit=ExecExposureAudit,
+        Flow=ExecEngagementFlow, Contact=ExecContact, ContactRequest=ExecContactRequest,
+        Invite=ExecInvite, Consent=ExecConsent, EmailLog=ExecEmailLog,
+        AdminAlert=ExecAdminAlert)

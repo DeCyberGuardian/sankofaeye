@@ -1,0 +1,3 @@
+{{ message }}
+
+{% if base %}Review: {{ base }}/admin/engagements{% else %}Review it on the Engagements admin page.{% endif %}

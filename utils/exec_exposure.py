@@ -212,3 +212,126 @@ def email_on_domain(email: str, domain: str) -> bool:
         return False
     host = e.split("@", 1)[1]
     return host == domain or host.endswith("." + domain)
+
+
+# ══ Phase D2: operator-managed onboarding, invitations, consent ══════════════
+
+import tldextract
+from email.utils import parseaddr
+
+NOTICE_VERSION = "2026-11-30.1"          # bump when the consent / privacy wording changes
+TOKEN_BYTES = 32
+
+# Bundled public-suffix snapshot only: no network fetch, no cache writes.
+_PSL = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None)
+
+# Free-mail providers, matched on the provider NAME (the registrable label), so every
+# country suffix is caught: yahoo.co.uk, hotmail.fr, outlook.com.gh, gmx.de ...
+# Consumer-only providers. Telecoms / ISPs whose own staff use the same domain for work
+# (orange, free, sky, att, verizon, naver ...) are deliberately NOT listed: rejecting them
+# would block legitimate clients such as Orange's West African operators.
+FREEMAIL_PROVIDERS = frozenset({
+    "gmail", "googlemail", "yahoo", "ymail", "rocketmail", "myyahoo", "outlook", "hotmail",
+    "live", "msn", "windowslive", "icloud", "me", "mac", "proton", "protonmail", "pm",
+    "aol", "aim", "gmx", "mail", "zoho", "zohomail", "yandex", "tutanota", "tuta",
+    "tutamail", "fastmail", "hey", "mailinator", "rediffmail", "qq", "163", "126",
+    "rambler", "mailfence", "posteo", "disroot", "hushmail", "lycos", "seznam", "libero",
+})
+
+_EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}"
+                       r"[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
+
+
+def _split(host: str):
+    r = _PSL(host or "")
+    return r.domain.lower(), r.suffix.lower()
+
+
+def registrable_domain_ok(domain: str) -> bool:
+    """True for a registrable domain or a subdomain of one; False for a bare public
+    suffix (gov.gh, com.gh, co.uk ...) or anything without a known suffix."""
+    d = normalise_domain(domain)
+    label, suffix = _split(d)
+    return bool(label and suffix)
+
+
+def is_freemail(host: str) -> bool:
+    label, _suffix = _split(normalise_domain(host))
+    return label in FREEMAIL_PROVIDERS
+
+
+def email_hash(email: str) -> str:
+    return keyed_hash(str(email or "").strip().lower(), "email")
+
+
+def new_token() -> str:
+    return secrets.token_urlsafe(TOKEN_BYTES)
+
+
+def token_hash(token: str, purpose: str) -> str:
+    return keyed_hash(str(token or ""), "token:" + purpose)
+
+
+_REDACT_EMAIL = re.compile(r"[^\s<>()\[\]'\",;:]+@[^\s<>()\[\]'\",;:]+")
+# Token-like: 32+ URL-safe chars, or 20+ containing a digit (keeps exception names readable)
+_REDACT_TOKEN = re.compile(r"[A-Za-z0-9_\-]{32,}|(?=[A-Za-z_\-]*\d)[A-Za-z0-9_\-]{20,}")
+
+
+def redact(text, secrets=(), limit: int = 200) -> str:
+    """Error text safe for logs: no addresses, token-like strings or given secrets."""
+    out = str(text or "")
+    for s in secrets:
+        if s:
+            out = out.replace(s, "<redacted>")
+    out = _REDACT_EMAIL.sub("<address>", out)
+    out = _REDACT_TOKEN.sub("<token>", out)
+    return out[:limit]
+
+
+def parse_address(raw: str):
+    """'Ama Mensah <ama@x.gh>' or 'ama@x.gh' → (email_lower, name_or_''), or None."""
+    raw = str(raw or "").strip()
+    if not raw:
+        return None
+    name, addr = parseaddr(raw)
+    addr = (addr or "").strip().lower()
+    if not _EMAIL_RE.match(addr) or len(addr) > 254:
+        return None
+    name = " ".join(str(name or "").split())[:80]
+    return addr, name
+
+
+def parse_address_list(text: str):
+    """Split a pasted box (newlines, commas or semicolons). Returns (entries, errors)
+    with entries = [(email, name)] deduplicated case-insensitively, in input order."""
+    entries, errors, seen = [], [], set()
+    for chunk in re.split(r"[\n\r;,]+", str(text or "")):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        parsed = parse_address(chunk)
+        if not parsed:
+            errors.append(f"Not a valid e-mail address: {chunk[:80]}")
+            continue
+        if parsed[0] in seen:
+            continue
+        seen.add(parsed[0])
+        entries.append(parsed)
+    return entries, errors
+
+
+def address_errors(email: str, domain: str, label: str = "Address") -> list:
+    """Rules for every contact / executive address: on the engagement domain (or a
+    subdomain) and never a free-mail provider."""
+    errs = []
+    host = email.split("@", 1)[1] if "@" in email else ""
+    if is_freemail(host):
+        errs.append(f"{label} {email} is a personal (free-mail) address; use a work address.")
+    elif not email_on_domain(email, domain):
+        errs.append(f"{label} {email} is not on {domain} or one of its subdomains.")
+    return errs
+
+
+def global_code_entry_paused(failed_last_hour: int, limit: int) -> bool:
+    """More than `limit` failed code entries (all accounts) in the last hour pauses entry."""
+    return failed_last_hour > limit

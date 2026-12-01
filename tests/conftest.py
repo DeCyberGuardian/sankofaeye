@@ -38,6 +38,8 @@ os.environ.update({
     "EXEC_EXPOSURE_ENABLED": "true",
     "EXEC_HMAC_PEPPER": "test-pepper-0123456789abcdef",
 })
+from cryptography.fernet import Fernet as _Fernet          # noqa: E402
+os.environ["EXEC_DATA_KEY"] = _Fernet.generate_key().decode()   # fresh test key, never stored
 
 # Stub the scan pipeline: routes/scan.py's worker does `from sankofaeye import run_scan`.
 _fake = types.ModuleType("sankofaeye")

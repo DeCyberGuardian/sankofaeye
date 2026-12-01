@@ -46,6 +46,21 @@ ENV_KEYS = [
                          "python -c \"import secrets; print(secrets.token_hex(32))\" and add "
                          "EXEC_HMAC_PEPPER=... to .env (keep it stable: changing it invalidates "
                          "issued codes)"),
+    ("EXEC_DATA_KEY", "needed only for the executive exposure check: generate one with "
+                      "python -c \"from cryptography.fernet import Fernet; "
+                      "print(Fernet.generate_key().decode())\" and add EXEC_DATA_KEY=... to .env "
+                      "(keep it stable: changing it makes stored addresses unreadable)"),
+    ("OPERATOR_NAME", "legal name of the entity operating the service (data controller), "
+                      "or set operator.name in config.yaml"),
+    ("OPERATOR_PRIVACY_CONTACT", "privacy contact e-mail shown to executives, or set "
+                                 "operator.privacy_contact in config.yaml"),
+    ("PUBLIC_BASE_URL", "public https:// address of the web app, used for every e-mailed "
+                        "link (e.g. https://sankofaeye.example.com)"),
+    ("SMTP_HOST", "your mail provider's SMTP server (needed to send e-mails)"),
+    ("SMTP_PORT", "587 (STARTTLS) or 465 (SSL); defaults to 587 when unset"),
+    ("SMTP_USER", "SMTP login, if your provider requires one"),
+    ("SMTP_PASSWORD", "SMTP password or app password, if your provider requires one"),
+    ("SMTP_FROM", "sender address, e.g. SankofaEye <no-reply@your-domain>"),
 ]
 
 CENSYS_BASE = "https://api.platform.censys.io"

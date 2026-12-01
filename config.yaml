@@ -174,3 +174,14 @@ exec_exposure_enabled: false
 operator:
   name: ""
   privacy_contact: ""
+# Prefer env OPERATOR_NAME / OPERATOR_PRIVACY_CONTACT (override the two values above),
+# so real or test values never need to be committed here.
+
+# Non-secret tuning. Secrets / addresses come from env: PUBLIC_BASE_URL, SMTP_HOST,
+# SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM, EXEC_HMAC_PEPPER, EXEC_DATA_KEY.
+exec_exposure:
+  emails_per_minute: 20        # max e-mails per engagement per rolling minute
+  invite_days: 7               # executive consent link lifetime
+  contact_days: 7              # contact authorisation link lifetime
+  global_code_fail_limit: 50   # > this many failed code entries (all accounts) in an hour pauses entry for an hour
+  stuck_sending_minutes: 10    # "sending" longer than this → send_failed (admin retries; never auto-resent)

@@ -29,7 +29,9 @@ def m(app, db):
     models = app.config["EXEC_MODELS"]
 
     def wipe():
-        for model in (models.Member, models.DomainVerification, models.RedeemAttempt,
+        for model in (models.Consent, models.EmailLog, models.AdminAlert, models.Invite,
+                      models.ContactRequest, models.Contact, models.Flow,
+                      models.Member, models.DomainVerification, models.RedeemAttempt,
                       models.Audit, models.Engagement):
             model.query.delete()
         db.session.commit()
@@ -58,7 +60,8 @@ def _create(c, name="Acme Bank", domain=DOMAIN, max_exec=5, term=90):
     tok = _csrf(c)
     return c.post("/admin/engagements", data={
         "csrf_token": tok, "company_name": name, "primary_domain": domain,
-        "max_executives": str(max_exec), "term_days": str(term)})
+        "max_executives": str(max_exec), "term_days": str(term),
+        "mode": "self_service"})            # D1 = the self-service code route
 
 
 def _new_code(make_user, client_for, **kw):

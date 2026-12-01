@@ -1,0 +1,25 @@
+{% extends "exec_token_base.html" %}
+{% block title %}Privacy notice: executive exposure check{% endblock %}
+{% block content %}
+<h1>Your work e-mail and data breaches: your choice</h1>
+<p>A company has asked <strong>{{ op.name }}</strong> to check whether its staff's work e-mail addresses appear in known data leaks. These leaks are a common way criminals break into work accounts. <strong>We only check an address if its owner says yes.</strong></p>
+
+<p><strong>What we check:</strong> only the one work address you were contacted at. We look it up in data breach records and public pastes (via Have I Been Pwned, Australia) and in infostealer malware records (via Hudson Rock, Israel). Each service receives your address to do the lookup.</p>
+
+<p><strong>What we never collect:</strong> your home address, family, phone number, location, social media, personal e-mail, or any password.</p>
+
+<p><strong>Who sees what:</strong></p>
+<ul>
+  <li><strong>You</strong> see your full results.</li>
+  <li><strong>Your company</strong> sees only group results, such as how many people are at each risk level, and only once at least 3 people have taken part. In a small group these may say something about the group as a whole, but not your details.</li>
+  <li>Your company sees <strong>your own</strong> risk level (None, Low, Elevated or High) only if you tick the box to share it. It never sees which breaches, dates or sites.</li>
+  <li>If your address appears in a breach from a <strong>sensitive-category site</strong>, only you are told that one exists. We don't name the site, we don't keep its details, and your company is never told.</li>
+  <li>If you say no, your company isn't told. It only sees how many people haven't completed.</li>
+</ul>
+
+<p><strong>How long we keep it:</strong> detailed results for 30 days, and risk levels until the engagement ends (at most 90 days).</p>
+
+<p><strong>Your rights:</strong> you can stop sharing, withdraw or delete at any time from your results page. We stop and delete your results within 24 hours. Ask us what we hold, or ask us to delete it, at <strong>{{ op.privacy_contact }}</strong>. You can also complain to the Data Protection Commission of Ghana.</p>
+
+<p class="muted">Operated by {{ op.name }}. Notice version {{ version }}.</p>
+{% endblock %}

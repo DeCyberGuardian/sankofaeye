@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>{% block title %}Executive exposure check{% endblock %}</title>
+  {# Standalone token page: inline CSS only, no third-party assets, no nav. #}
+  <style>
+    :root { --teal:#008080; --teal-dk:#005F5F; --text:#212121; --muted:#616161;
+            --border:#E0E0E0; --bg:#F5F7F7; --red:#D32F2F; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+           color:var(--text); background:var(--bg); line-height:1.55; }
+    header { background:var(--teal-dk); color:#fff; padding:14px 20px; font-weight:700; }
+    main { max-width:640px; margin:28px auto; padding:0 16px; }
+    .card { background:#fff; border:1px solid var(--border); border-radius:8px; padding:24px; }
+    h1 { font-size:20px; margin:0 0 12px; color:var(--teal-dk); }
+    p { margin:0 0 12px; }
+    ul { margin:0 0 12px; padding-left:20px; }
+    .muted { color:var(--muted); font-size:13px; }
+    .btn { display:inline-block; border:0; border-radius:6px; padding:11px 18px; font-size:15px;
+           font-weight:600; cursor:pointer; text-decoration:none; }
+    .btn-primary { background:var(--teal); color:#fff; }
+    .btn-secondary { background:#fff; color:var(--text); border:1px solid var(--border); }
+    .btn-danger { background:#fff; color:var(--red); border:1px solid var(--red); }
+    .actions { display:flex; gap:10px; flex-wrap:wrap; margin:16px 0; }
+    label.check { display:flex; gap:8px; align-items:flex-start; margin:12px 0; font-size:14px; }
+    .counts { display:flex; gap:12px; flex-wrap:wrap; margin:12px 0; }
+    .count { flex:1; min-width:120px; border:1px solid var(--border); border-radius:6px; padding:12px;
+             text-align:center; }
+    .count b { display:block; font-size:26px; color:var(--teal-dk); }
+    footer { max-width:640px; margin:0 auto 28px; padding:0 16px; }
+  </style>
+</head>
+<body>
+<header>{{ op.name if op and op.name else 'Executive exposure check' }}</header>
+<main>
+  <div class="card">
+    {% block content %}{% endblock %}
+  </div>
+</main>
+<footer class="muted">
+  {% if op and op.name %}Operated by {{ op.name }}{% if op.privacy_contact %} · Privacy questions: {{ op.privacy_contact }}{% endif %}{% endif %}
+</footer>
+</body>
+</html>

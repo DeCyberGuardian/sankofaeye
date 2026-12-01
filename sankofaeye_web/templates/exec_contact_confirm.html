@@ -1,0 +1,24 @@
+{% extends "exec_token_base.html" %}
+{% block title %}Please confirm: {{ eng.company_name }}{% endblock %}
+{% block content %}
+<h1>Please confirm this request</h1>
+<p><strong>{{ op.name }}</strong> has been asked to run an executive exposure check for
+<strong>{{ eng.company_name }}</strong> (<strong>{{ eng.primary_domain }}</strong>).</p>
+
+<p>If you confirm, each of these work addresses will receive an e-mail asking for <strong>their own consent</strong>. Nothing is checked about anyone unless they agree:</p>
+<ul>
+  {% for a in addresses %}<li>{{ a }}</li>{% endfor %}
+</ul>
+
+<p class="muted">Each person sees their own results. {{ eng.company_name }} sees only a group summary, unless an executive chooses to share theirs. Confirming also confirms that you are authorised to approve this for {{ eng.primary_domain }}.</p>
+
+<form method="POST">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="actions">
+    <button type="submit" name="action" value="confirm" class="btn btn-primary">Confirm and authorise</button>
+    <button type="submit" name="action" value="reject" class="btn btn-danger">This is wrong</button>
+  </div>
+</form>
+<p class="muted">"This is wrong" cancels the request: nobody will be contacted, and {{ op.name }} will be told.
+<a href="/exec/privacy">Privacy notice</a></p>
+{% endblock %}

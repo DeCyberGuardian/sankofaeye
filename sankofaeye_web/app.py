@@ -284,6 +284,16 @@ with app.app_context():
     except Exception:
         pass  # tables not created yet (e.g. a maintenance script suppressed create_all)
 
+# Executive exposure: resume queued invitations after a restart. Anything stuck in
+# "sending" > 10 min becomes send_failed for the admin to retry (never auto-resent);
+# the claim is a conditional UPDATE, so two processes can never send the same invite.
+if app.config["EXEC_EXPOSURE_ENABLED"]:
+    try:
+        import exec_service as _exec_service
+        _exec_service.resume_on_start(app)
+    except Exception as _e:
+        print(f"[exec] resume on start skipped: {type(_e).__name__}", file=sys.stderr)
+
 
 if __name__ == "__main__":
     app.run(debug=True, host="0.0.0.0", port=5000)

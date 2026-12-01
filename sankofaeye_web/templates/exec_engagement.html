@@ -44,6 +44,32 @@
 
 <div class="card">
   <h2>Step 2: invite executives</h2>
-  <p style="font-size:13px;color:var(--muted);">{% if v.verified_at %}Invitations will be available in the next release.{% else %}Available once your domain is verified.{% endif %}</p>
+  {% if v.verified_at %}
+    <form method="POST" action="{{ url_for('exec_exposure.company_invites') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="form-group">
+        <label>Executive work e-mails: one per line or comma-separated (up to {{ room }} more)</label>
+        <textarea name="executives" rows="5" style="width:100%;font-family:monospace;" {% if not room %}disabled{% endif %}></textarea>
+        <p style="font-size:12px;color:var(--muted);margin-top:4px;">Addresses must be on {{ eng.primary_domain }} or its subdomains; personal (free-mail) addresses are rejected. Your TXT record is re-checked before each batch is sent. Each executive is asked for their own consent; nothing is checked unless they agree.</p>
+      </div>
+      <button type="submit" class="btn btn-primary" {% if not room %}disabled{% endif %}>Send invitations</button>
+    </form>
+  {% else %}
+    <p style="font-size:13px;color:var(--muted);">Available once your domain is verified.</p>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Progress</h2>
+  <p>Invited <strong>{{ counts.invited }}</strong> · completed <strong>{{ counts.completed }}</strong> · not completed <strong>{{ counts.not_completed }}</strong></p>
+  <p style="font-size:12px;color:var(--muted);">Group counts only. Who has or hasn't responded is never shown, and "not completed" includes anyone who chose not to take part.</p>
+  {% if counts.not_completed %}
+  <form method="POST" action="{{ url_for('exec_exposure.company_resend') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="btn btn-outline btn-sm" {% if resend_used %}disabled{% endif %}>
+      {{ 'Reminder already sent' if resend_used else 'Send one reminder to everyone who hasn\'t responded' }}
+    </button>
+  </form>
+  {% endif %}
 </div>
 {% endblock %}

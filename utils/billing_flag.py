@@ -88,10 +88,37 @@ def exec_exposure_enabled() -> bool:
 
 
 def operator_settings() -> dict:
-    """{"name", "privacy_contact"} from config.yaml `operator:` (empty strings if unset)."""
+    """
+    {"name", "privacy_contact"}. Env OPERATOR_NAME / OPERATOR_PRIVACY_CONTACT override
+    config.yaml `operator:` (an empty env value falls back to config), so real or test
+    values never need to go into config.yaml.
+    """
     op = _yaml().get("operator") or {}
-    return {"name": str(op.get("name") or "").strip(),
-            "privacy_contact": str(op.get("privacy_contact") or "").strip()}
+    def pick(env, key):
+        v = (os.getenv(env) or "").strip()
+        return v or str(op.get(key) or "").strip()
+    return {"name": pick("OPERATOR_NAME", "name"),
+            "privacy_contact": pick("OPERATOR_PRIVACY_CONTACT", "privacy_contact")}
+
+
+def public_base_url() -> str:
+    """Base for every e-mailed link (env PUBLIC_BASE_URL); never the request Host header."""
+    return (os.getenv("PUBLIC_BASE_URL") or "").strip().rstrip("/")
+
+
+def exec_settings() -> dict:
+    """Non-secret tuning for the executive exposure check (config.yaml `exec_exposure:`)."""
+    cfg = _yaml().get("exec_exposure") or {}
+    def num(key, default):
+        try:
+            return int(cfg.get(key, default))
+        except (TypeError, ValueError):
+            return default
+    return {"emails_per_minute": num("emails_per_minute", 20),
+            "invite_days": num("invite_days", 7),
+            "contact_days": num("contact_days", 7),
+            "global_code_fail_limit": num("global_code_fail_limit", 50),
+            "stuck_sending_minutes": num("stuck_sending_minutes", 10)}
 
 
 def domain_daily_scan_limit() -> int:

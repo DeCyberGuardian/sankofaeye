@@ -1,0 +1,17 @@
+Hi {{ name }},
+
+{{ operator }} has been asked to run an executive exposure check for {{ company }} ({{ domain }}).
+
+If you confirm, each of these work addresses will receive an e-mail asking for their own consent. Nothing is checked about anyone unless they agree:
+
+{% for a in addresses %}  - {{ a }}
+{% endfor %}
+Please confirm, or tell us it's wrong, here:
+{{ url }}
+
+Each person sees their own results. {{ company }} sees only a group summary, unless an executive chooses to share theirs.
+
+This link can be used once and expires in {{ days }} days. If you did not expect this e-mail, choose "This is wrong" on that page and nobody will be contacted.
+
+Privacy notice: {{ privacy_url }}
+Questions: {{ privacy_contact }}
