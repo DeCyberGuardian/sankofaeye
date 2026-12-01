@@ -18,6 +18,13 @@ import yaml
 from utils import billing_flag
 from utils import exec_exposure as core
 
+
+@pytest.fixture(autouse=True)
+def _enterprise_plan(monkeypatch):
+    # Company users here exercise the exec flow, so they're on a plan that includes
+    # exec_email_check. Plan gating itself is covered by tests/test_plans.py.
+    monkeypatch.setattr("utils.plans.plan_for", lambda user: "enterprise")
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CODE_RE = re.compile(r"SKE-[A-Z2-9]{4}-[A-Z2-9]{4}")
 OPERATOR = {"name": "Example Operator Ltd", "privacy_contact": "privacy@operator.example"}

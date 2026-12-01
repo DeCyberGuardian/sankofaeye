@@ -11,6 +11,30 @@
 {% endblock %}
 
 {% block content %}
+{% from "_plan_gate.html" import plan_gate_inline with context %}
+
+{% if not config.BILLING_ENABLED and plan_info %}
+<!-- ── 0. PLAN ── -->
+<div class="card plan-summary" style="display:flex; gap:16px; align-items:center; flex-wrap:wrap;">
+  <div>
+    <div style="font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;">Your plan</div>
+    <span class="plan-badge plan-badge-lg">{{ plan_info.badge }}</span>
+    {% if plan_info.expires_on %}<span style="font-size:12px;color:var(--muted);"> until {{ plan_info.expires_on.strftime('%d %b %Y') }}</span>{% endif %}
+    {% if plan_info.expired %}<div style="font-size:12px;color:var(--red);">Your {{ plan_info.expired_plan }} plan has expired; you are on Free. Your settings and reports are kept.</div>{% endif %}
+  </div>
+  <div>
+    <div style="font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;">Scans left today</div>
+    <div class="scans-left" style="font-size:18px;font-weight:700;color:var(--teal);">
+      {% if plan_info.limit == -1 %}Unlimited{% else %}{{ plan_info.left }} of {{ plan_info.limit }}{% endif %}
+    </div>
+  </div>
+  {% if not plan_info.is_admin %}
+  <div style="margin-left:auto;">
+    <a href="{{ url_for('scan.pricing') }}" class="btn btn-outline btn-sm">Compare plans</a>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
 
 <!-- ── 1. SCAN FORM ── -->
 <div class="card">
@@ -21,7 +45,8 @@
     Monthly scan limit reached ({{ scans_used }}/{{ scans_limit }}).
     <a href="#plans" style="color:var(--teal);">Upgrade your plan</a> for more scans.
     {% else %}
-    Daily beta limit reached ({{ scans_used }}/{{ scans_limit }}). Resets at 00:00 UTC.
+    Daily limit reached for the {{ plan_info.name }} plan ({{ scans_used }}/{{ scans_limit }}).
+    Resets at 00:00 UTC. <a href="{{ url_for('scan.pricing') }}" style="color:var(--teal);">See plans</a>.
     {% endif %}
   </div>
   {% endif %}
@@ -104,8 +129,12 @@
         <td style="color:var(--muted);font-size:12px;">{{ job.created_at.strftime('%d %b %Y %H:%M') }}</td>
         <td>
           {% if job.status == 'complete' %}
+            {% if config.BILLING_ENABLED or has_feature('pdf_report') %}
             <a href="{{ url_for('reports.download_report', job_id=job.id, report_type='full') }}" class="btn btn-outline btn-sm">Full PDF</a>
+            {% else %}{{ plan_gate_inline('pdf_report', 'Full PDF') }}{% endif %}
+            {% if config.BILLING_ENABLED or has_feature('exec_onepager') %}
             <a href="{{ url_for('reports.download_report', job_id=job.id, report_type='exec') }}" class="btn btn-gold btn-sm" style="margin-left:4px;">Exec PDF</a>
+            {% else %}{{ plan_gate_inline('exec_onepager', 'Exec PDF') }}{% endif %}
           {% elif job.status in ['running', 'queued'] %}
             <a href="{{ url_for('scan.scan_progress', job_id=job.id) }}" class="btn btn-outline btn-sm">View progress</a>
           {% else %}

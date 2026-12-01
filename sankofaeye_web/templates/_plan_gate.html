@@ -1,0 +1,16 @@
+{# Plan-gated feature note (no payment). Import with:
+   {% from "_plan_gate.html" import plan_gate, plan_gate_inline with context %} #}
+{% macro plan_gate(feature, label, extra="") -%}
+<div class="alert alert-info plan-gate" data-feature="{{ feature }}">
+  <strong>{{ label }}:</strong> {{ plan_note(feature) }}.
+  {% if extra %}{{ extra }} {% endif %}
+  <a href="{{ url_for('scan.pricing') }}">See plans</a>{% if sales_contact %} or
+  <a href="mailto:{{ sales_contact }}?subject={{ ('SankofaEye plan upgrade: ' ~ label) | urlencode }}">contact us to upgrade</a>{% endif %}.
+</div>
+{%- endmacro %}
+
+{% macro plan_gate_inline(feature, label) -%}
+<span class="plan-gate-inline" data-feature="{{ feature }}"
+      style="font-size:11px;color:var(--muted);"
+      title="{{ label }}: {{ plan_note(feature) }}">{{ label }} — <a href="{{ url_for('scan.pricing') }}">{{ plan_note(feature) }}</a></span>
+{%- endmacro %}

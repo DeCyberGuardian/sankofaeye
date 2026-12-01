@@ -138,3 +138,62 @@ def unblock_domain(entry_id):
         db.session.commit()
         flash(f"Unblocked {entry.domain}.", "success")
     return redirect(url_for("admin.blocked_domains"))
+
+
+# ── Users and plans (no payment: an admin assigns the plan) ──────────────────
+
+@admin_bp.route("/users", methods=["GET"])
+@admin_required
+def users():
+    from utils import plans as _plans
+    User = current_app.config["USER_MODEL"]
+    UserPlan = current_app.config["USER_PLAN_MODEL"]
+    PlanChange = current_app.config["PLAN_CHANGE_MODEL"]
+    rows_by_user = {r.user_id: r for r in UserPlan.query.all()}
+    rows = []
+    for u in User.query.order_by(User.email).all():
+        r = rows_by_user.get(u.id)
+        rows.append({"user": u, "row": r, "current": _plans.plan_for(u),
+                     "expired": _plans.is_expired(r), "scans_today": u.scans_today()})
+    changes = (PlanChange.query.order_by(PlanChange.created_at.desc(), PlanChange.id.desc())
+               .limit(100).all())
+    return render_template("admin_users.html", rows=rows, changes=changes,
+                           plans=_plans.catalog(), csrf_token=_csrf_token(),
+                           today=_plans._today())
+
+
+@admin_bp.route("/users/<int:user_id>/plan", methods=["POST"])
+@admin_required
+def set_user_plan(user_id):
+    """Set a user's plan and optional expiry date. Every change is audited."""
+    _check_csrf()
+    from datetime import date as _date
+    from utils import plans as _plans
+    db = current_app.config["DB"]
+    user = db.session.get(current_app.config["USER_MODEL"], user_id)
+    if not user:
+        abort(404)
+    plan = (request.form.get("plan") or "").strip().lower()
+    raw_exp = (request.form.get("expires_on") or "").strip()
+    if plan not in _plans.catalog():
+        flash("Unknown plan.", "error")
+        return redirect(url_for("admin.users"))
+    expires_on = None
+    if raw_exp:
+        try:
+            expires_on = _date.fromisoformat(raw_exp)
+        except ValueError:
+            flash("Enter the expiry date as YYYY-MM-DD.", "error")
+            return redirect(url_for("admin.users"))
+        if expires_on < _plans._today():
+            flash("The expiry date can't be in the past.", "error")
+            return redirect(url_for("admin.users"))
+    if plan == "free":
+        expires_on = None              # free never expires
+    changed = _plans.set_plan(user, plan, expires_on, current_user.email)
+    if changed:
+        until = f" until {expires_on.isoformat()}" if expires_on else ""
+        flash(f"{user.email} is now on {_plans.plan_name(plan)}{until}.", "success")
+    else:
+        flash(f"No change for {user.email}.", "info")
+    return redirect(url_for("admin.users"))

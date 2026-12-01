@@ -18,8 +18,9 @@
       Upgrade to Starter ($49/mo) for 5 domains, or Professional ($149/mo) for 20 domains
       + executive one-pager on every scan.
       {% else %}
-      <strong style="color:var(--teal);">Beta:</strong> full access to every module,
-      up to {{ config.BETA_DAILY_SCAN_LIMIT }} scans per day.
+      <strong style="color:var(--teal);">Free plan (beta):</strong> new accounts start on
+      Free{% if free_plan %}, up to {{ free_plan.daily_scan_limit }} scans per day{% endif %}.
+      <a href="{{ url_for('scan.pricing') }}" style="color:var(--teal);">See all plans</a>.
       {% endif %}
     </div>
 

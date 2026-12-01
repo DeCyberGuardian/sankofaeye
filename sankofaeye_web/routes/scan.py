@@ -52,6 +52,7 @@ def _run_scan_worker(app, job_id: str, domain: str, user_id: int, output_dir: st
             JOBS[job_id]["message"]  = msg
 
         try:
+            JOBS[job_id]["notify"]   = "pending"
             JOBS[job_id]["status"]   = "running"
             JOBS[job_id]["progress"] = 0
             JOBS[job_id]["message"]  = "Initialising scan..."
@@ -96,13 +97,20 @@ def _run_scan_worker(app, job_id: str, domain: str, user_id: int, output_dir: st
             # The scan itself logs progress — we do rough % mapping
             # Tag this thread's scan with its owner so the alert engine can
             # suppress alerts for non-admin accounts while billing is off.
+            # Plan features travel with it: checks the plan doesn't include are
+            # skipped and reported as "Not checked: available on <Plan>".
             from utils.billing_flag import scan_owner
+            from utils import plans as _plans
             _owner = db.session.get(app.config["USER_MODEL"], user_id)
             _owner_email = _owner.email if _owner else ""
+            _owner_features = _plans.features_for(_owner) if _owner else set()
+            from utils import notify as _notify
+            _alert_to = _notify.recipient_for(_owner) if _owner else None
 
             def _scan_with_progress():
                 _progress(10, "Enumerating subdomains...")
-                with scan_owner(_owner_email):
+                with scan_owner(_owner_email, _owner_features, alert_to=_alert_to,
+                                kind="manual"):
                     result = run_scan(domain, config, output_dir, sector=sector)
                 return result
 
@@ -157,6 +165,18 @@ def _run_scan_worker(app, job_id: str, domain: str, user_id: int, output_dir: st
             JOBS[job_id]["provisional"] = provisional
             JOBS[job_id]["warning"]   = net_warning
 
+            # "Your report is ready" to the owner only (no PDF, no finding details).
+            # The job is visible as complete straight away (an SMTP server can take
+            # seconds); JOBS[job_id]["notify"] records when this step has finished.
+            try:
+                sent = _owner is not None and _notify.notify_report_ready(_owner, domain,
+                                                                           json_path)
+                JOBS[job_id]["notify"] = "sent" if sent else "not_sent"
+            except Exception as e:
+                JOBS[job_id]["notify"] = "error"
+                print(f"[notify] report-ready e-mail skipped: {type(e).__name__}",
+                      file=sys.stderr, flush=True)
+
         except Exception as e:
             JOBS[job_id]["status"]  = "failed"
             JOBS[job_id]["message"] = str(e)
@@ -167,6 +187,10 @@ def _run_scan_worker(app, job_id: str, domain: str, user_id: int, output_dir: st
                 job.status    = "failed"
                 job.error_msg = str(e)
                 db.session.commit()
+        finally:
+            # Background work for this job is over (no e-mail can follow).
+            if JOBS.get(job_id, {}).get("notify") in (None, "pending"):
+                JOBS[job_id]["notify"] = "none"
 
 
 # ── Routes ─────────────────────────────────────────────────────────────────────
@@ -248,6 +272,84 @@ def dashboard():
                            threat_context=threat_context)
 
 
+@scan_bp.route("/pricing")
+def pricing():
+    """Public plans page. No payment: the button e-mails the operator's sales contact."""
+    from utils import plans as _plans
+    current = (_plans.plan_for(current_user)
+               if current_user.is_authenticated and not current_user.is_admin else None)
+    return render_template("pricing.html", plans=list(_plans.catalog().values()),
+                           feature_labels=_plans.FEATURES, current=current)
+
+
+# ── Weekly monitoring: opt-in per domain (default off) ──────────────────────
+
+def _monitor_csrf():
+    from flask import session
+    import secrets
+    tok = session.get("monitor_csrf")
+    if not tok:
+        tok = session["monitor_csrf"] = secrets.token_hex(16)
+    return tok
+
+
+def eligible_monitor_domains(user) -> list:
+    """Domains this user has scanned (web/API) with the authorisation tick."""
+    ScanAudit = current_app.config["SCAN_AUDIT_MODEL"]
+    rows = (ScanAudit.query
+            .filter(ScanAudit.user_id == user.id, ScanAudit.outcome == "allowed",
+                    ScanAudit.attestation_version.isnot(None),
+                    ScanAudit.source.in_(("web", "api")))
+            .with_entities(ScanAudit.domain).distinct().all())
+    return sorted({d for (d,) in rows if d})
+
+
+@scan_bp.route("/monitoring", methods=["GET"])
+@login_required
+def monitoring():
+    from utils import plans as _plans
+    Monitored = current_app.config["MONITORED_DOMAIN_MODEL"]
+    rows = {r.domain: r for r in Monitored.query.filter_by(user_id=current_user.id)}
+    eligible = eligible_monitor_domains(current_user)
+    days = _plans.catalog().get(_plans.plan_for(current_user), {}).get(
+        "monitoring_interval_days", _plans.DEFAULT_MONITORING_DAYS)
+    return render_template("monitoring.html", domains=eligible, rows=rows, days=days,
+                           available=_plans.has_feature(current_user, "monitoring"),
+                           csrf_token=_monitor_csrf())
+
+
+@scan_bp.route("/monitoring/toggle", methods=["POST"])
+@login_required
+def monitoring_toggle():
+    """Turn weekly monitoring on/off for one domain the user already scanned."""
+    import hmac
+    from flask import session, abort
+    from utils import plans as _plans
+    from utils.scan_audit import normalise_domain
+    sent = request.form.get("csrf_token", "")
+    if not sent or not hmac.compare_digest(sent, session.get("monitor_csrf", "")):
+        abort(400)
+    db = current_app.config["DB"]
+    Monitored = current_app.config["MONITORED_DOMAIN_MODEL"]
+    domain = normalise_domain(request.form.get("domain", ""))
+    turn_on = request.form.get("enabled") == "1"
+    if turn_on and not _plans.has_feature(current_user, "monitoring"):
+        flash(f"Weekly monitoring: {_plans.note('monitoring')}.", "warning")
+        return redirect(url_for("scan.monitoring"))
+    if domain not in eligible_monitor_domains(current_user):
+        flash("Monitoring is only available for domains you have scanned with the "
+              "authorisation tick.", "error")
+        return redirect(url_for("scan.monitoring"))
+    row = Monitored.query.filter_by(user_id=current_user.id, domain=domain).first()
+    if row is None:
+        row = Monitored(user_id=current_user.id, domain=domain, enabled=False)
+        db.session.add(row)
+    row.enabled, row.updated_at = turn_on, datetime.utcnow()
+    db.session.commit()
+    flash(f"Weekly monitoring {'on' if turn_on else 'off'} for {domain}.", "success")
+    return redirect(url_for("scan.monitoring"))
+
+
 @scan_bp.route("/scan", methods=["POST"])
 @login_required
 def submit_scan():
@@ -301,13 +403,19 @@ def submit_scan():
             )
             return redirect(url_for("scan.dashboard"))
     else:
-        # Beta: per-account daily cap (-1 = admin, uncapped)
+        # Per-account daily cap from the user's plan (-1 = admin, uncapped)
+        from utils import plans as _plans
+        if not _plans.has_feature(current_user, "domain_scan"):
+            record_scan_request(current_user, domain, "web", "blocked_plan", attested)
+            flash(f"Domain scans: {_plans.note('domain_scan')}.", "warning")
+            return redirect(url_for("scan.dashboard"))
         used  = current_user.scans_today()
         limit = current_user.daily_scan_limit
         if limit != -1 and used >= limit:
             record_scan_request(current_user, domain, "web", "blocked_user_cap", attested)
             flash(
-                f"Daily beta limit reached ({used}/{limit}). Resets at 00:00 UTC.",
+                f"Daily limit reached for the {_plans.plan_name(_plans.plan_for(current_user))} "
+                f"plan ({used}/{limit}). Resets at 00:00 UTC.",
                 "warning"
             )
             return redirect(url_for("scan.dashboard"))
@@ -360,7 +468,10 @@ def scan_status(job_id):
     ScanJob = current_app.config["SCAN_JOB_MODEL"]
     JOBS    = current_app.config["JOBS"]
 
-    # Check in-memory first (live job)
+    # Ownership first: another user's job id (live or not) is a 404.
+    job = ScanJob.query.filter_by(id=job_id, user_id=current_user.id).first_or_404()
+
+    # In-memory state for a live job
     if job_id in JOBS:
         j = JOBS[job_id]
         return jsonify({

@@ -19,7 +19,13 @@
       expiring certificates, new breaches, and compliance failures.
     </p>
 
+    {% from "_plan_gate.html" import plan_gate with context %}
+    {% set alerts_gated = not config.BILLING_ENABLED and not has_feature('alerts') %}
+    {% if alerts_gated %}
+    {{ plan_gate('alerts', 'Alerts', 'Your saved settings are kept (inactive) and work again as soon as your plan includes alerts.') }}
+    {% endif %}
     <form method="POST">
+    <fieldset {% if alerts_gated %}disabled{% endif %} style="border:0;padding:0;margin:0;">
 
       <div class="form-group">
         <label>Alert Email Address</label>
@@ -27,8 +33,16 @@
                value="{{ current_user.alert_email or '' }}"
                placeholder="security@yourorganisation.com">
         <div style="font-size:11px;color:var(--muted);margin-top:4px;">
-          Can be different from your login email — e.g. your SOC team inbox
+          Can be different from your login email — e.g. your SOC team inbox. A new
+          address is used only after you confirm it from that inbox.
         </div>
+        {% if current_user.alert_email %}
+        <div class="alert-address-status" style="font-size:12px;margin-top:6px;">
+          {% if alert_confirmed %}<span style="color:var(--green);">✓ Confirmed</span>
+          {% else %}<span style="color:var(--red);">Awaiting confirmation</span> — until then,
+          alerts go to your account e-mail ({{ current_user.email }}).{% endif %}
+        </div>
+        {% endif %}
       </div>
 
       {% if config.TWILIO_ENABLED %}
@@ -79,7 +93,36 @@
         </div>
       </div>
 
+      {% if not alerts_gated %}
       <button type="submit" class="btn btn-primary">Save Alert Settings</button>
+      {% endif %}
+    </fieldset>
+    </form>
+  </div>
+
+  {% if current_user.alert_email and not alert_confirmed and not alerts_gated %}
+  <div class="card">
+    <form method="POST" action="{{ url_for('tracker.resend_alert_confirmation') }}">
+      <p style="font-size:13px;margin-bottom:10px;">Didn't get the confirmation e-mail for
+        {{ current_user.alert_email }}?</p>
+      <button type="submit" class="btn btn-outline btn-sm">Send a new confirmation link</button>
+    </form>
+  </div>
+  {% endif %}
+
+  <!-- E-mail settings (every plan) -->
+  <div class="card">
+    <h2>E-mail</h2>
+    <p style="font-size:13px;color:var(--muted);margin-bottom:12px;">
+      E-mails about your scans go only to you: {{ alert_recipient }}. They never attach
+      reports or list findings — just a summary line and a link to log in.
+    </p>
+    <form method="POST" action="{{ url_for('tracker.notification_settings') }}">
+      <label style="display:flex;gap:8px;align-items:center;font-size:13px;">
+        <input type="checkbox" name="report_ready" value="1" {% if report_ready %}checked{% endif %}>
+        E-mail me when a report is ready
+      </label>
+      <button type="submit" class="btn btn-outline btn-sm" style="margin-top:10px;">Save</button>
     </form>
   </div>
 

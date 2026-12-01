@@ -54,6 +54,9 @@ ENV_KEYS = [
                       "or set operator.name in config.yaml"),
     ("OPERATOR_PRIVACY_CONTACT", "privacy contact e-mail shown to executives, or set "
                                  "operator.privacy_contact in config.yaml"),
+    ("OPERATOR_SALES_CONTACT", "optional: e-mail for plan upgrades on the pricing page "
+                               "(falls back to the privacy contact), or set "
+                               "operator.sales_contact in config.yaml"),
     ("PUBLIC_BASE_URL", "public https:// address of the web app, used for every e-mailed "
                         "link (e.g. https://sankofaeye.example.com)"),
     ("SMTP_HOST", "your mail provider's SMTP server (needed to send e-mails)"),
@@ -87,6 +90,24 @@ def check_env() -> None:
             line("OK", key, "set")
         else:
             line("MISSING", key, "not set", fix)
+
+
+# ── plans (config.yaml, no secrets) ───────────────────────────
+
+def check_plans() -> None:
+    from utils import plans
+    from utils.billing_flag import _yaml
+    raw = _yaml().get("plans")
+    cat = plans.catalog()
+    for p in cat.values():
+        line("OK", f"plan {p['key']}",
+             f"{p['name']}: {p['daily_scan_limit']}/day, {len(p['features'])} features, "
+             f"price {p['price_text'] or 'Contact us'}")
+    unknown = sorted({str(f) for p in (raw or {}).values() if isinstance(p, dict)
+                      for f in (p.get("features") or []) if str(f) not in plans.FEATURES})
+    if unknown:
+        line("FAILED", "plan features", "unknown: " + ", ".join(unknown),
+             "use only: " + ", ".join(plans.FEATURES))
 
 
 # ── tools ─────────────────────────────────────────────────────
@@ -235,6 +256,7 @@ def main(argv=None) -> int:
 
     print("SankofaEye setup check — values are never printed\n")
     check_env()
+    check_plans()
     check_subfinder()
     check_harvester()
     if not args.skip_network:

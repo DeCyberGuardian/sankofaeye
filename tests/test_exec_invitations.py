@@ -18,6 +18,12 @@ from utils import billing_flag
 from utils import exec_exposure as core
 from utils import exec_mailer
 
+
+@pytest.fixture(autouse=True)
+def _enterprise_plan(monkeypatch):
+    # Company users here exercise the exec flow (plan gating: tests/test_plans.py).
+    monkeypatch.setattr("utils.plans.plan_for", lambda user: "enterprise")
+
 BASE = "https://sankofaeye.example"
 DOMAIN = "bog.gov.gh"
 CONTACT = f"kofi.it@{DOMAIN}"
@@ -657,11 +663,12 @@ def test_operator_env_overrides_config(monkeypatch):
                                                       "privacy_contact": "c@config"}}):
         monkeypatch.setenv("OPERATOR_NAME", "Env Co")
         monkeypatch.setenv("OPERATOR_PRIVACY_CONTACT", "e@env")
-        assert billing_flag.operator_settings() == {"name": "Env Co", "privacy_contact": "e@env"}
+        pick = lambda: {k: billing_flag.operator_settings()[k]       # noqa: E731
+                        for k in ("name", "privacy_contact")}
+        assert pick() == {"name": "Env Co", "privacy_contact": "e@env"}
         monkeypatch.setenv("OPERATOR_NAME", "  ")
         monkeypatch.delenv("OPERATOR_PRIVACY_CONTACT")
-        assert billing_flag.operator_settings() == {"name": "Config Co",
-                                                    "privacy_contact": "c@config"}
+        assert pick() == {"name": "Config Co", "privacy_contact": "c@config"}
 
 
 def test_global_code_entry_pause(m, outbox, make_user, client_for):

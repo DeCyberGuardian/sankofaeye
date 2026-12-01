@@ -44,7 +44,6 @@ app.config["MAX_FREE_SCANS_PER_MONTH"] = 1
 from utils import billing_flag as _bf
 app.config["BILLING_ENABLED"]           = _bf.billing_enabled()
 app.config["TWILIO_ENABLED"]            = _bf.twilio_enabled()
-app.config["BETA_DAILY_SCAN_LIMIT"]     = _bf.beta_daily_scan_limit()
 app.config["BETA_DAILY_AI_QUERY_LIMIT"] = _bf.beta_daily_ai_query_limit()
 app.config["ADMIN_EMAILS"]              = _bf.admin_emails()
 
@@ -85,6 +84,18 @@ def scan_completeness(job) -> dict:
     return from_json_file(getattr(job, "json_path", None))
 
 
+def _plan_globals() -> dict:
+    """Plan helpers for every template (no payment; see utils/plans.py)."""
+    from utils import plans as _plans
+    user = current_user if current_user and current_user.is_authenticated else None
+    return {
+        "has_feature":   lambda name: _plans.has_feature(user, name),
+        "plan_note":     _plans.note,
+        "plan_info":     (_plans.plan_info(user) if user else {}),
+        "sales_contact": _plans.sales_contact(),
+    }
+
+
 @app.context_processor
 def inject_globals():
     import os
@@ -93,8 +104,9 @@ def inject_globals():
     if not app.config["BILLING_ENABLED"]:
         return {"stripe_enabled": False, "stripe_pub_key": "",
                 "paystack_enabled": False, "brand": brand,
-                "scan_completeness": scan_completeness}
+                "scan_completeness": scan_completeness, **_plan_globals()}
     return {
+        **_plan_globals(),
         "brand":            brand,
         "scan_completeness": scan_completeness,
         "stripe_enabled":   bool(os.getenv("STRIPE_SECRET_KEY")),
@@ -169,11 +181,14 @@ class User(db.Model, UserMixin):
 
     @property
     def effective_plan(self):
-        """Plan used for feature gates. Beta: everyone is 'professional'.
-        Per-use paid features (LLM, Twilio) have their own beta gates."""
+        """Current plan key. Billing off: the admin-assigned plan (user_plans; expired
+        or none = free; admins = the top plan). Feature gates use utils.plans.has_feature."""
         if app.config["BILLING_ENABLED"]:
             return self.plan
-        return "professional"
+        from utils import plans as _plans
+        if self.is_admin:
+            return list(_plans.catalog())[-1]
+        return _plans.plan_for(self)
 
     def scans_today(self):
         """Scans since 00:00 UTC; queued/running/complete count, failed don't."""
@@ -186,7 +201,9 @@ class User(db.Model, UserMixin):
 
     @property
     def daily_scan_limit(self):
-        return -1 if self.is_admin else app.config["BETA_DAILY_SCAN_LIMIT"]
+        """Scans per UTC day from the user's plan (-1 = admin, uncapped)."""
+        from utils import plans as _plans
+        return _plans.daily_limit(self)
 
     def ai_queries_today(self):
         start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -198,6 +215,64 @@ class User(db.Model, UserMixin):
     @property
     def daily_ai_query_limit(self):
         return -1 if self.is_admin else app.config["BETA_DAILY_AI_QUERY_LIMIT"]
+
+
+class UserPlan(db.Model):
+    """Current plan per user, set by an admin (no payment). No row = free."""
+    __tablename__ = "user_plans"
+    id         = db.Column(db.Integer, primary_key=True)
+    user_id    = db.Column(db.Integer, db.ForeignKey("users.id"), unique=True, nullable=False)
+    plan       = db.Column(db.String(32), nullable=False, default="free")
+    expires_on = db.Column(db.Date, nullable=True)        # valid through this UTC date
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_by = db.Column(db.String(120), nullable=True)  # admin e-mail
+
+
+class PlanChange(db.Model):
+    """Audit: one row per plan / expiry change."""
+    __tablename__ = "plan_changes"
+    id             = db.Column(db.Integer, primary_key=True)
+    user_id        = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    user_email     = db.Column(db.String(120), nullable=True)
+    old_plan       = db.Column(db.String(32), nullable=True)
+    new_plan       = db.Column(db.String(32), nullable=False)
+    old_expires_on = db.Column(db.Date, nullable=True)
+    new_expires_on = db.Column(db.Date, nullable=True)
+    changed_by     = db.Column(db.String(120), nullable=False)
+    created_at     = db.Column(db.DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+
+class NotifySetting(db.Model):
+    """Per-user e-mail settings. No row = defaults (report-ready e-mails on)."""
+    __tablename__ = "user_notify_settings"
+    id                    = db.Column(db.Integer, primary_key=True)
+    user_id               = db.Column(db.Integer, db.ForeignKey("users.id"), unique=True, nullable=False)
+    report_ready_email    = db.Column(db.Boolean, nullable=False, default=True)
+    confirmed_alert_email = db.Column(db.String(255), nullable=True)   # proven via single-use link
+    confirmed_at          = db.Column(db.DateTime, nullable=True)
+
+
+class AlertEmailToken(db.Model):
+    """Single-use confirmation link for a user's alert address (hash only)."""
+    __tablename__ = "alert_email_tokens"
+    id         = db.Column(db.Integer, primary_key=True)
+    user_id    = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    email      = db.Column(db.String(255), nullable=False)    # the address being confirmed
+    token_hmac = db.Column(db.String(64), unique=True, nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    used_at    = db.Column(db.DateTime, nullable=True)
+
+
+class MonitoredDomain(db.Model):
+    """Weekly monitoring, opted in per domain by the user (default off)."""
+    __tablename__ = "monitored_domains"
+    __table_args__ = (db.UniqueConstraint("user_id", "domain"),)
+    id         = db.Column(db.Integer, primary_key=True)
+    user_id    = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    domain     = db.Column(db.String(255), nullable=False)       # normalised
+    enabled    = db.Column(db.Boolean, nullable=False, default=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow)
 
 
 class ScanJob(db.Model):
@@ -264,6 +339,11 @@ app.config["SCAN_JOB_MODEL"] = ScanJob
 app.config["AI_QUERY_MODEL"] = AiQueryLog
 app.config["SCAN_AUDIT_MODEL"]     = ScanAudit
 app.config["BLOCKED_DOMAIN_MODEL"] = BlockedDomain
+app.config["USER_PLAN_MODEL"]      = UserPlan
+app.config["PLAN_CHANGE_MODEL"]    = PlanChange
+app.config["NOTIFY_SETTING_MODEL"] = NotifySetting
+app.config["ALERT_TOKEN_MODEL"]    = AlertEmailToken
+app.config["MONITORED_DOMAIN_MODEL"] = MonitoredDomain
 
 # ── Executive exposure check (new tables only; routes only when enabled) ─────
 from exec_models import define_models as _define_exec_models

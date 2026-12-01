@@ -5,9 +5,22 @@ import io
 import re
 from datetime import datetime, timedelta
 
+import pytest
+
 from utils.scan_audit import ATTESTATION_VERSION
 
 ADMIN = "admin@test.local"
+
+
+@pytest.fixture(autouse=True)
+def _free_plan_with_api(monkeypatch):
+    # These tests drive web + API scans as free users (3/day). Plans normally keep
+    # the API for Professional; here the free plan also gets "api" so the domain
+    # controls stay under test (plan gating itself: tests/test_plans.py).
+    from utils import plans
+    cfg = {k: dict(v) for k, v in plans.DEFAULT_PLANS.items()}
+    cfg["free"]["features"] = list(cfg["free"]["features"]) + ["api"]
+    monkeypatch.setattr(plans, "_raw_config", lambda: cfg)
 
 
 def web_scan(client, domain, attest=True):
@@ -167,6 +180,8 @@ def test_scheduler_skips_blocked_subdomain_for_non_admin(app, db, make_user, mod
     u = make_user("payer@org.test", plan="starter")
     for d in ("mail.bank.example", "notbank.example"):
         db.session.add(models.ScanJob(user_id=u.id, domain=d, status="failed"))
+        # monitoring is opt-in per domain
+        db.session.add(models.MonitoredDomain(user_id=u.id, domain=d, enabled=True))
     db.session.commit()
     ran = []
     monkeypatch.setattr(ss, "run_scheduled_scan",
@@ -234,7 +249,7 @@ def test_per_user_daily_cap_unchanged_and_audited(make_user, client_for, models,
         web_scan(c, f"site{i}.example")
         wait_jobs()
     r = web_scan(c, "site9.example")
-    assert b"Daily beta limit reached (3/3)" in r.data
+    assert b"Daily limit reached for the Free plan (3/3)" in r.data
     r = api_scan(c, u, {"domain": "site8.example", "authorized": True})
     assert r.status_code == 429 and r.json["error"] == "daily_limit_reached"
     assert models.ScanJob.query.count() == 3

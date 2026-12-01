@@ -8,6 +8,13 @@ import pytest
 import alerts.alert_engine as ae
 from utils.billing_flag import scan_owner
 
+
+@pytest.fixture(autouse=True)
+def _basic_plan(monkeypatch):
+    # Users here edit alert settings, so they're on a plan with "alerts"
+    # (plan gating itself: tests/test_plans.py).
+    monkeypatch.setattr("utils.plans.plan_for", lambda user: "basic")
+
 ADMIN = "admin@test.local"
 TWILIO_HOST = "api.twilio.com"
 

@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Monitoring{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div class="container">
+    <h1>Weekly monitoring</h1>
+    <p>Choose which domains are re-scanned automatically. Monitoring is off until you turn
+       it on, and only domains you have already scanned with the authorisation tick can be
+       monitored.</p>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+{% from "_plan_gate.html" import plan_gate with context %}
+{% if not available %}
+{{ plan_gate('monitoring', 'Weekly monitoring', 'Domains you turned on before are kept and resume when your plan includes monitoring.') }}
+{% endif %}
+<div class="card">
+  <h2>Your domains</h2>
+  {% if domains %}
+  <table>
+    <thead><tr><th>Domain</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+      {% for d in domains %}
+      {% set on = rows.get(d) and rows.get(d).enabled %}
+      <tr>
+        <td><strong>{{ d }}</strong></td>
+        <td class="monitor-status">
+          {% if on and available %}On — every {{ days }} days
+          {% elif on %}On (inactive on your plan)
+          {% else %}Off{% endif %}
+        </td>
+        <td>
+          <form method="POST" action="{{ url_for('scan.monitoring_toggle') }}" style="display:inline;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="domain" value="{{ d }}">
+            {% if on %}
+            <input type="hidden" name="enabled" value="0">
+            <button type="submit" class="btn btn-outline btn-sm">Turn off</button>
+            {% elif available %}
+            <input type="hidden" name="enabled" value="1">
+            <button type="submit" class="btn btn-primary btn-sm">Turn on</button>
+            {% endif %}
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p style="color:var(--muted);font-size:13px;">No eligible domains yet. Run a scan with the
+     authorisation tick first.</p>
+  {% endif %}
+</div>
+{% endblock %}

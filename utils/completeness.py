@@ -17,6 +17,7 @@ CORE_LABELS = {
     "ssl":        "SSL/TLS certificates",
     "subdomains": "subdomain enumeration",
     "network":    "network/InternetDB",
+    "lookalike":  "lookalike / phishing domains",
 }
 
 INCOMPLETE_TEXT = ("Some core checks could not be completed; re-run the scan "

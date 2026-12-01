@@ -57,8 +57,13 @@
   <div id="result-section" style="display:none; margin-top:24px; text-align:center;">
     <div class="alert alert-warning" id="network-warning" style="display:none; text-align:left;"></div>
     <div id="result-gauge" style="margin-bottom:16px;"></div>
+    {% from "_plan_gate.html" import plan_gate_inline with context %}
+    {% if config.BILLING_ENABLED or has_feature('pdf_report') %}
     <a id="btn-full" href="#" class="btn btn-primary">Download Full Report</a>
+    {% else %}<span id="btn-full">{{ plan_gate_inline('pdf_report', 'Full report') }}</span>{% endif %}
+    {% if config.BILLING_ENABLED or has_feature('exec_onepager') %}
     <a id="btn-exec" href="#" class="btn btn-gold" style="margin-left:8px;">Executive Summary</a>
+    {% else %}<span id="btn-exec" style="margin-left:8px;">{{ plan_gate_inline('exec_onepager', 'Executive summary') }}</span>{% endif %}
     <a href="{{ url_for('scan.dashboard') }}" class="btn btn-outline" style="margin-left:8px;">
       Back to Dashboard
     </a>

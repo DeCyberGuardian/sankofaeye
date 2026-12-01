@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>{{ title }}</title>
+  {# Standalone token page: inline CSS only, no third-party assets, no nav. #}
+  <style>
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+           color:#212121; background:#F5F7F7; line-height:1.55; }
+    header { background:#005F5F; color:#fff; padding:14px 20px; font-weight:700; }
+    main { max-width:560px; margin:28px auto; padding:0 16px; }
+    .card { background:#fff; border:1px solid #E0E0E0; border-radius:8px; padding:24px; }
+    h1 { font-size:20px; margin:0 0 12px; color:#005F5F; }
+    .btn { border:0; border-radius:6px; padding:11px 18px; font-size:15px; font-weight:600;
+           cursor:pointer; background:#008080; color:#fff; }
+  </style>
+</head>
+<body>
+<header>SankofaEye</header>
+<main>
+  <div class="card">
+    <h1>{{ title }}</h1>
+    <p>{{ message }}</p>
+    {% if confirm %}
+    <form method="POST">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn">Confirm</button>
+    </form>
+    {% endif %}
+  </div>
+</main>
+</body>
+</html>

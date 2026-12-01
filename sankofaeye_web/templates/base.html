@@ -79,6 +79,17 @@
       border-radius: 10px;
       text-transform: uppercase;
     }
+    nav .nav-links .plan-badge.beta-pill {
+      background: transparent;
+      color: var(--gold);
+      border: 1px solid var(--gold);
+      margin-left: 4px;
+    }
+    .plan-badge-lg {
+      display: inline-block; background: var(--gold); color: var(--teal-dk);
+      font-size: 13px; font-weight: 700; padding: 3px 10px; border-radius: 12px;
+      text-transform: uppercase;
+    }
 
     /* ── Layout ── */
     .container { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
@@ -253,14 +264,22 @@
     <li><a href="{{ url_for('scan.dashboard') }}">Dashboard</a></li>
     <li><a href="{{ url_for('reports.list_reports') }}">Reports</a></li>
     <li><a href="{{ url_for('api.api_settings') }}">API</a></li>  
-    <li><span class="plan-badge">{% if config.BILLING_ENABLED %}{{ current_user.plan }}{% else %}Beta{% endif %}</span></li>
+    <li><a href="{{ url_for('scan.pricing') }}">Plans</a></li>
+    {% if config.BILLING_ENABLED %}
+    <li><span class="plan-badge">{{ current_user.plan }}</span></li>
+    {% else %}
+    <li><span class="plan-badge" title="Your plan">{{ plan_info.badge }}</span>
+        <span class="plan-badge beta-pill" title="The platform is in beta">Beta</span></li>
+    {% endif %}
     <li><a href="{{ url_for('tracker.alert_settings') }}">🔔 Alerts</a></li>
+    <li><a href="{{ url_for('scan.monitoring') }}">Monitoring</a></li>
     {% if config.EXEC_EXPOSURE_ENABLED %}
     <li><a href="{{ url_for('exec_exposure.engagement') }}">Executive check</a></li>
     {% endif %}
     {% if current_user.is_admin %}
     <li><a href="{{ url_for('admin.audit') }}">Audit</a></li>
     <li><a href="{{ url_for('admin.blocked_domains') }}">Blocked</a></li>
+    <li><a href="{{ url_for('admin.users') }}">Users</a></li>
     {% if config.EXEC_EXPOSURE_ENABLED %}
     <li><a href="{{ url_for('exec_exposure.admin_engagements') }}">Engagements</a></li>
     {% endif %}

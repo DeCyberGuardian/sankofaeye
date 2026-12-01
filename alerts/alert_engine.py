@@ -415,13 +415,25 @@ def dispatch_alert(
     Returns:
         dict of channel → success bool
     """
-    # Beta (billing off): email/Twilio/webhook alerts only for admin-owned
-    # scans. CLI runs have no owner and are treated as admin.
+    # Billing off: alerts only for scans whose owner's plan includes "alerts"
+    # (admins and owner-less CLI runs always). A downgraded owner's alert
+    # settings stay stored; dispatch simply stops until the plan is restored.
     try:
-        from utils.billing_flag import billing_enabled, current_scan_owner_is_admin
-        if not billing_enabled() and not current_scan_owner_is_admin():
-            log.info(f"[AlertEngine] {alert_type} / {domain} — suppressed (beta, non-admin)")
+        from utils.billing_flag import billing_enabled, current_scan_owner_allows
+        if not billing_enabled() and not current_scan_owner_allows("alerts"):
+            log.info(f"[AlertEngine] {alert_type} / {domain} — suppressed (plan has no alerts)")
             return {}
+        # A user's scan: e-mail that user only (confirmed alert address, else the
+        # account e-mail) with a summary + login link. Never config.alerts, the
+        # operator webhook or a phone number; never finding details.
+        from utils.billing_flag import current_scan_user_recipient
+        user_to = current_scan_user_recipient()
+        if user_to:
+            from utils import notify
+            ok = notify.send_owner_alert(user_to, alert_type, domain, score)
+            log.info(f"[AlertEngine] {alert_type} / {domain} — owner e-mail "
+                     f"{'sent' if ok else 'not sent'}")
+            return {"email": ok}
     except ImportError:
         pass
 

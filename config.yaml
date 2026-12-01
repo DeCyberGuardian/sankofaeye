@@ -75,7 +75,7 @@ timeouts:
   urlhaus: 15            # per-request timeout (abuse.ch URLhaus, per host)
   threatfox: 15          # per-request timeout (abuse.ch ThreatFox)
   ransomware_live: 20    # per-request timeout (ransomware.live PRO)
-  hunter: 15             # per-request timeout (Hunter.io)
+  hunter: 25             # per-request timeout (Hunter.io)
   github: 20             # per-request timeout (GitHub code search)
   securitytrails: 15     # per-request timeout (SecurityTrails)
 
@@ -153,11 +153,61 @@ suppliers:
 # Flip to true (or set env BILLING_ENABLED=true) and restart to restore billing.
 billing_enabled: false
 twilio_enabled: false             # WhatsApp/SMS (Twilio) master switch — off = never contacted, for everyone; env TWILIO_ENABLED overrides
-beta_daily_scan_limit: 3         # scans per account per UTC day (queued/running/complete count; failed don't)
-beta_daily_ai_query_limit: 5      # Aegis-INT AI queries per account per UTC day
+beta_daily_ai_query_limit: 5      # Aegis-INT AI queries per account per UTC day (every plan)
+
+# ── Plans (no online payment) ───────────────────────────────
+# An admin assigns a plan + optional expiry on /admin/users. New accounts are on
+# free; an expired plan falls back to free. Order = upgrade path ("Available on
+# <first plan that has it>"). daily_scan_limit: scans per account per UTC day
+# (queued/running/complete count; failed don't). price_text "" = "Contact us".
+# Features: domain_scan, pdf_report, exec_onepager, alerts, lookalike_domains,
+#           api, monitoring, exec_email_check, name_watch, siem_export
+# Optional per plan: api_rate_per_hour, monitoring_interval_days (default 7).
+plans:
+  free:
+    name: "Free"
+    price_text: ""
+    daily_scan_limit: 3
+    api_rate_per_hour: 10
+    features: [domain_scan, pdf_report]
+  basic:
+    name: "Basic"
+    price_text: ""
+    daily_scan_limit: 10
+    api_rate_per_hour: 60
+    features: [domain_scan, pdf_report, exec_onepager, alerts]
+  professional:
+    name: "Professional"
+    price_text: ""
+    daily_scan_limit: 25
+    api_rate_per_hour: 300
+    features: [domain_scan, pdf_report, exec_onepager, alerts,
+               lookalike_domains, api, monitoring]
+  enterprise:
+    name: "Enterprise"
+    price_text: ""
+    daily_scan_limit: 200
+    api_rate_per_hour: 3000
+    features: [domain_scan, pdf_report, exec_onepager, alerts,
+               lookalike_domains, api, monitoring,
+               exec_email_check, name_watch, siem_export]
 # Admin accounts (never capped) come ONLY from env ADMIN_EMAILS (comma-separated).
 # Unset = no admins (a warning is logged at startup).
 beta_invite_code: ""              # non-empty = registration requires it; env BETA_INVITE_CODE overrides
+
+# ── Per-source daily budgets ────────────────────────────────
+# Scans per UTC day that may call each source (keys: pipeline sources, e.g.
+# hunter, virustotal (also covers URLScan), otx, securitytrails, github, hibp,
+# hudsonrock, threatfox, urlhaus). Unlisted sources have no budget. When a budget
+# is reached the source is skipped and the report says "Not checked: daily budget
+# reached" (never clean). Manual scans first: scheduled (monitoring) scans may use
+# a source only while today's total is below scheduled_max_fraction of its budget.
+source_budgets:
+  scheduled_max_fraction: 0.5
+  daily:
+    hunter: 1
+    virustotal: 400
+    otx: 1000
 
 # ── Domain controls / audit ─────────────────────────────────
 domain_daily_scan_limit: 3        # max scans of one domain per UTC day across all non-admin users
@@ -174,8 +224,9 @@ exec_exposure_enabled: false
 operator:
   name: ""
   privacy_contact: ""
-# Prefer env OPERATOR_NAME / OPERATOR_PRIVACY_CONTACT (override the two values above),
-# so real or test values never need to be committed here.
+  sales_contact: ""     # plan upgrades (pricing page mailto); empty = privacy_contact
+# Prefer env OPERATOR_NAME / OPERATOR_PRIVACY_CONTACT / OPERATOR_SALES_CONTACT
+# (override the values above), so real or test values never need to be committed here.
 
 # Non-secret tuning. Secrets / addresses come from env: PUBLIC_BASE_URL, SMTP_HOST,
 # SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM, EXEC_HMAC_PEPPER, EXEC_DATA_KEY.

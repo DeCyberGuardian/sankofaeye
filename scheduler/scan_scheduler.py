@@ -2,15 +2,16 @@
 SankofaEye — Scheduled Scan Scheduler
 AfriWealth Cyber Intelligence
 
-Runs recurring passive scans per user domain on a schedule:
-  - Starter plan:      monthly
-  - Professional plan: weekly
+Runs weekly passive scans ONLY for domains the user has turned monitoring on for
+(opt-in per domain on /monitoring, default off; the plan must include
+"monitoring"). Nothing is scheduled automatically.
 
 On each scheduled scan:
-  1. Runs full SankofaEye pipeline
-  2. Compares findings against previous scan (delta)
-  3. If new findings detected → sends email report
-  4. Always saves full PDF to user's account
+  1. Runs full SankofaEye pipeline (as a "scheduled" scan: per-source daily
+     budgets leave manual scans first, see utils/source_budget.py)
+  2. Saves the report to the user's account
+  3. E-mails the owner "Your report for <domain> is ready" (summary line + login
+     link, no attachment, no findings) unless they turned that off
 
 Run this as a background process alongside the Flask app:
     python scheduler/scan_scheduler.py
@@ -23,13 +24,8 @@ import os
 import sys
 import json
 import time
-import smtplib
 import logging
 from datetime import datetime, timedelta
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
-from email.mime.base import MIMEBase
-from email import encoders
 
 # ── Path setup ────────────────────────────────────────────────────────────────
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -97,158 +93,10 @@ def build_delta(current_scoring: dict, previous_scoring: dict) -> dict:
 
 
 # ── Email delivery ─────────────────────────────────────────────────────────────
-
-def send_report_email(
-    recipient_email: str,
-    domain: str,
-    scoring: dict,
-    delta: dict,
-    pdf_path: str = None,
-    exec_path: str = None,
-) -> bool:
-    """
-    Send scan report email with delta summary and PDF attachments.
-    
-    Required .env variables:
-        SMTP_HOST       e.g. smtp.gmail.com
-        SMTP_PORT       e.g. 587
-        SMTP_USER       e.g. reports@afriwealthintel.com
-        SMTP_PASSWORD   app password
-        SMTP_FROM       AfriWealth Cyber Intelligence <reports@afriwealthintel.com>
-    """
-    smtp_host = os.getenv("SMTP_HOST")
-    smtp_port = int(os.getenv("SMTP_PORT", "587"))
-    smtp_user = os.getenv("SMTP_USER")
-    smtp_pass = os.getenv("SMTP_PASSWORD")
-    smtp_from = os.getenv("SMTP_FROM", smtp_user)
-
-    if not all([smtp_host, smtp_user, smtp_pass]):
-        log.warning(f"[Scheduler] SMTP not configured — skipping email to {recipient_email}")
-        return False
-
-    score  = scoring.get("score", 0)
-    rating = scoring.get("rating", "").upper()
-    new_ct = len(delta.get("new_findings", []))
-    res_ct = len(delta.get("resolved_findings", []))
-    sc     = delta.get("score_change", 0)
-    sc_str = f"+{sc}" if sc > 0 else str(sc)
-
-    # ── Build email body ───────────────────────────────────────
-    subject = (
-        f"[SankofaEye] {domain} — Scheduled Scan Complete "
-        f"({score}/100 {rating})"
-        + (f" — {new_ct} NEW finding(s)" if new_ct else "")
-    )
-
-    html_body = f"""
-    <html><body style="font-family:Arial,sans-serif;color:#212121;max-width:600px;margin:0 auto;">
-    
-    <div style="background:#005F5F;padding:20px;border-bottom:3px solid #FFD700;">
-      <h1 style="color:white;margin:0;font-size:20px;">SankofaEye</h1>
-      <p style="color:#FFD700;margin:4px 0 0;font-size:12px;">
-        AfriWealth Cyber Intelligence — Scheduled Scan Report
-      </p>
-    </div>
-    
-    <div style="padding:24px 20px;">
-      <h2 style="color:#008080;margin:0 0 16px;">
-        Passive Exposure Assessment: <strong>{domain}</strong>
-      </h2>
-      <p style="color:#757575;font-size:13px;">
-        {datetime.now().strftime('%d %B %Y, %H:%M UTC')}
-      </p>
-      
-      <div style="background:#F5F5F5;border-radius:6px;padding:16px;margin:16px 0;
-                  display:flex;gap:20px;flex-wrap:wrap;">
-        <div style="text-align:center;min-width:80px;">
-          <div style="font-size:36px;font-weight:800;
-                      color:{'#D32F2F' if rating=='CRITICAL' else '#F57C00' if rating=='HIGH' else '#FBC02D' if rating=='MEDIUM' else '#388E3C'};">
-            {score}
-          </div>
-          <div style="font-size:11px;color:#757575;">/100 {rating}</div>
-        </div>
-        <div>
-          <div style="font-size:13px;margin-bottom:6px;">
-            Score change from last scan: 
-            <strong style="color:{'#D32F2F' if sc > 0 else '#388E3C' if sc < 0 else '#757575'};">
-              {sc_str} points
-            </strong>
-          </div>
-          <div style="font-size:13px;">
-            New findings: <strong style="color:{'#D32F2F' if new_ct > 0 else '#388E3C'};">
-              {new_ct}
-            </strong>
-          </div>
-          <div style="font-size:13px;">
-            Resolved since last scan: <strong style="color:#388E3C;">{res_ct}</strong>
-          </div>
-        </div>
-      </div>
-      
-      {"" if not delta.get("new_critical_high") else f'''
-      <div style="background:#FFEBEE;border-left:4px solid #D32F2F;padding:12px 16px;
-                  border-radius:4px;margin:16px 0;">
-        <strong style="color:#B71C1C;">New Critical/High Findings Requiring Attention:</strong>
-        <ul style="margin:8px 0 0;padding-left:20px;font-size:13px;">
-          {"".join(f'<li>{f["finding"]}</li>' for f in delta["new_critical_high"])}
-        </ul>
-      </div>
-      '''}
-      
-      <p style="font-size:13px;color:#757575;">
-        Full PDF report and executive summary are attached.
-        Log in to your dashboard to view all findings.
-      </p>
-      
-      <a href="{os.getenv('APP_BASE_URL', 'http://localhost:8080')}/dashboard"
-         style="display:inline-block;background:#008080;color:white;
-                padding:10px 20px;border-radius:4px;text-decoration:none;
-                font-size:13px;font-weight:600;">
-        View Dashboard
-      </a>
-    </div>
-    
-    <div style="background:#F5F5F5;padding:14px 20px;font-size:11px;color:#757575;
-                border-top:1px solid #E0E0E0;">
-      AfriWealth Cyber Intelligence | afriwealthintel.com<br>
-      Passive reconnaissance only — no active exploitation performed.
-    </div>
-    
-    </body></html>
-    """
-
-    msg = MIMEMultipart("mixed")
-    msg["Subject"] = subject
-    msg["From"]    = smtp_from
-    msg["To"]      = recipient_email
-
-    msg.attach(MIMEText(html_body, "html"))
-
-    # Attach PDFs
-    for path, name in [
-        (pdf_path,  f"SankofaEye_{domain}_full_report.pdf"),
-        (exec_path, f"SankofaEye_{domain}_executive_summary.pdf"),
-    ]:
-        if path and os.path.exists(path):
-            with open(path, "rb") as f:
-                part = MIMEBase("application", "pdf")
-                part.set_payload(f.read())
-                encoders.encode_base64(part)
-                part.add_header("Content-Disposition",
-                                f'attachment; filename="{name}"')
-                msg.attach(part)
-
-    try:
-        with smtplib.SMTP(smtp_host, smtp_port) as server:
-            server.ehlo()
-            server.starttls()
-            server.login(smtp_user, smtp_pass)
-            server.sendmail(smtp_from, [recipient_email], msg.as_string())
-        log.info(f"[Scheduler] Email sent to {recipient_email} for {domain}")
-        return True
-    except Exception as e:
-        log.error(f"[Scheduler] Email failed for {recipient_email}: {e}")
-        return False
+# Scheduled-report e-mails go through utils/notify.py: to the scan owner only
+# (confirmed alert address, else account e-mail), "Your report for <domain> is
+# ready" with a summary line and a login link. No PDF is attached and no
+# findings are listed. Users can turn these e-mails off on the Alerts page.
 
 
 # ── Core scheduler ─────────────────────────────────────────────────────────────
@@ -335,27 +183,33 @@ def run_all_scheduled(app_instance):
                                  "log_directory": "logs", "log_level": "INFO"},
                       "risk_weights": {}}
 
-        users = User.query.filter(User.plan.in_(["starter", "professional"])).all()
-        log.info(f"[Scheduler] Checking {len(users)} user(s) on paid plans")
-
-        from utils.billing_flag import billing_enabled, is_admin_email, scan_owner
+        from utils.billing_flag import billing_enabled, scan_owner
+        from utils import plans as _plans
         _billing = billing_enabled()
 
-        for user in users:
-            interval_days = PLAN_INTERVALS.get(user.plan)
+        if _billing:
+            users = User.query.filter(User.plan.in_(["starter", "professional"])).all()
+            scheduled = [(u, PLAN_INTERVALS.get(u.plan)) for u in users]
+        else:
+            # Billing off: users whose current plan includes "monitoring". A
+            # downgraded/expired user drops out here; nothing of theirs is deleted,
+            # and scheduling resumes when the plan is restored.
+            scheduled = _plans.scheduled_users(User.query.all())
+        log.info(f"[Scheduler] Checking {len(scheduled)} user(s) with monitoring")
+
+        for user, interval_days in scheduled:
             if not interval_days:
                 continue
+            _features = None if _billing else _plans.features_for(user)
+            from utils import notify as _notify
+            _alert_to = _notify.recipient_for(user)
 
-            # Beta: scheduled scans / report emails run for admins only.
-            if not _billing and not is_admin_email(user.email):
-                log.info(f"[Scheduler] {user.email} suppressed (beta, non-admin)")
-                continue
-
-            # Get all domains this user has scanned
-            domains = (db.session.query(ScanJob.domain)
-                       .filter_by(user_id=user.id)
-                       .distinct()
-                       .all())
+            # Opt-in only: the domains this user turned monitoring on for (default
+            # off; existing scan history never enables anything by itself).
+            MonitoredDomain = app_instance.config["MONITORED_DOMAIN_MODEL"]
+            domains = [(r.domain,) for r in MonitoredDomain.query
+                       .filter_by(user_id=user.id, enabled=True)
+                       .order_by(MonitoredDomain.domain)]
 
             for (domain,) in domains:
                 # Find last scheduled scan for this domain
@@ -386,7 +240,7 @@ def run_all_scheduled(app_instance):
                                           f"scheduled_{user.id}_{domain}")
                 os.makedirs(output_dir, exist_ok=True)
 
-                with scan_owner(user.email):
+                with scan_owner(user.email, _features, alert_to=_alert_to, kind="scheduled"):
                     result = run_scheduled_scan(
                         user.email, user.id, domain, user.plan, output_dir, config
                     )
@@ -410,20 +264,11 @@ def run_all_scheduled(app_instance):
                     audit_row.scan_job_id = job.id
                     db.session.commit()
 
-                    # Build delta
-                    prev_scoring = get_previous_scoring(user.id, domain, db.session)
-                    delta = build_delta(result["scoring"], prev_scoring)
-
-                    # Send email if new findings or first scan
-                    if delta["has_changes"] or not prev_scoring:
-                        send_report_email(
-                            recipient_email=user.email,
-                            domain=domain,
-                            scoring=result["scoring"],
-                            delta=delta,
-                            pdf_path=result["pdf_path"],
-                            exec_path=result["exec_path"],
-                        )
+                    # "Your report is ready" to the owner only: no PDF, no findings
+                    try:
+                        _notify.notify_report_ready(user, domain, result["json_path"])
+                    except Exception as e:
+                        log.error(f"[Scheduler] report-ready e-mail skipped: {type(e).__name__}")
                 else:
                     log.error(f"[Scheduler] Failed: {domain} — {result.get('error')}")
 

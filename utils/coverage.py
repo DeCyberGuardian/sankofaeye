@@ -11,13 +11,15 @@ import re
 
 OK_STATES     = {"ok", "not_found"}
 SKIP_STATES   = {"skipped", "disabled", "unknown", "", "unsupported", "no_key",
-                 "disabled_licence"}
+                 "disabled_licence", "budget_exhausted"}
+BUDGET_REASON      = "daily budget reached"
 UNSUPPORTED_REASON = "no RDAP service for this TLD"
 NO_KEY_REASON      = "key not configured"
 LICENCE_REASON     = "disabled (licence approval pending)"
 DISABLED_REASON    = "disabled in config"
 # Reasons shown verbatim as "Not checked: <reason>" (no "<label> unavailable")
-FULL_NOTE_REASONS  = {UNSUPPORTED_REASON, NO_KEY_REASON, LICENCE_REASON, DISABLED_REASON}
+FULL_NOTE_REASONS  = {UNSUPPORTED_REASON, NO_KEY_REASON, LICENCE_REASON, DISABLED_REASON,
+                      BUDGET_REASON}
 # Fixed module-set reasons passed through verbatim (crt.sh sanity checks)
 PASSTHROUGH_REASONS = {"empty or invalid response",
                        "result inconsistent with observed certificates"}
@@ -48,6 +50,21 @@ SOURCES = [
 ]
 LABELS = dict(SOURCES)
 LABELS["persona"] = "Persona monitoring (Ahmia)"
+LABELS["lookalike"] = "Lookalike / phishing domains"
+
+# A check skipped because the account's plan doesn't include it. Reported as
+# "Not checked: available on <Plan>", never as clean; counts as not completed.
+PLAN_REASON_PREFIX = "available on "
+
+
+def plan_skipped(key: str, reason: str) -> dict:
+    """Coverage row for a check skipped by plan (`reason` = 'available on <Plan>')."""
+    return {"key": key, "label": LABELS.get(key, key), "state": "Skipped",
+            "reason": reason, "plan_skipped": True}
+
+
+def _is_plan_reason(reason) -> bool:
+    return str(reason or "").startswith(PLAN_REASON_PREFIX)
 
 
 def short_reason(status: str, error) -> str:
@@ -62,6 +79,8 @@ def short_reason(status: str, error) -> str:
         return NO_KEY_REASON
     if s == "disabled_licence":
         return LICENCE_REASON
+    if s == "budget_exhausted":
+        return BUDGET_REASON
     if e in PASSTHROUGH_REASONS:
         return e
     if "resolver unreachable" in e:
@@ -147,7 +166,7 @@ def coverage_note(c: dict) -> str:
         if c.get("failed"):
             return f"OK, {c['failed']} of {c['attempted']} lookups failed"
         return ""
-    if c.get("reason") in FULL_NOTE_REASONS:
+    if c.get("reason") in FULL_NOTE_REASONS or _is_plan_reason(c.get("reason")):
         return f"Not checked: {c['reason']}"
     return f"Not checked: {c['label']} unavailable ({c.get('reason') or 'not run'})"
 
@@ -195,8 +214,11 @@ def not_checked_text(coverage: list, *keys) -> str:
     for k in keys:
         c = lookup(coverage, k)
         if c["state"] != "OK":
-            if c.get("reason") == DISABLED_REASON:
-                parts.append(f"{c['label']} {DISABLED_REASON}")
+            if c.get("reason") in (DISABLED_REASON, BUDGET_REASON):
+                parts.append(f"{c['label']}: {c['reason']}" if c["reason"] == BUDGET_REASON
+                             else f"{c['label']} {DISABLED_REASON}")
+            elif _is_plan_reason(c.get("reason")):
+                parts.append(f"{c['label']} {c['reason']}")
             else:
                 parts.append(f"{c['label']} unavailable ({c['reason'] or 'not run'})")
     return "Not checked: " + "; ".join(parts) if parts else ""

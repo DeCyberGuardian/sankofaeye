@@ -94,6 +94,14 @@ def company_flow(fn):
                 reason=("The executive exposure check is not available yet: the operator "
                         "of this service and its privacy contact have not been configured. "
                         "Please contact your SankofaEye account manager.")), 503
+        from utils import plans as _plans
+        if not _plans.has_feature(current_user, "exec_email_check"):
+            # Plan note, not an error. The operator-managed flow is admin-run and
+            # unaffected; any engagement data stays stored.
+            return render_template(
+                "exec_unavailable.html",
+                reason=(f"Executive e-mail exposure check: {_plans.note('exec_email_check')}. "
+                        "Contact your account manager to upgrade."))
         return fn(*args, **kwargs)
     return wrapper
 

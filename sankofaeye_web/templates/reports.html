@@ -11,6 +11,7 @@
 {% endblock %}
 
 {% block content %}
+{% from "_plan_gate.html" import plan_gate_inline with context %}
 <div class="card">
   <h2>Completed Scans</h2>
   {% if jobs %}
@@ -41,10 +42,14 @@
           {{ job.created_at.strftime('%d %b %Y %H:%M') }}
         </td>
         <td style="display:flex; gap:6px; flex-wrap:wrap;">
+          {% if config.BILLING_ENABLED or has_feature('pdf_report') %}
           <a href="{{ url_for('reports.download_report', job_id=job.id, report_type='full') }}"
              class="btn btn-outline btn-sm">Full PDF</a>
+          {% else %}{{ plan_gate_inline('pdf_report', 'Full PDF') }}{% endif %}
+          {% if config.BILLING_ENABLED or has_feature('exec_onepager') %}
           <a href="{{ url_for('reports.download_report', job_id=job.id, report_type='exec') }}"
              class="btn btn-gold btn-sm">Exec PDF</a>
+          {% else %}{{ plan_gate_inline('exec_onepager', 'Exec PDF') }}{% endif %}
           <a href="{{ url_for('reports.download_report', job_id=job.id, report_type='json') }}"
              class="btn btn-outline btn-sm">JSON</a>
         </td>

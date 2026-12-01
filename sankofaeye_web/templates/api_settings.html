@@ -11,7 +11,11 @@
 {% endblock %}
 
 {% block content %}
+{% from "_plan_gate.html" import plan_gate with context %}
 <div style="max-width:780px;">
+  {% if not config.BILLING_ENABLED and not has_feature('api') %}
+  {{ plan_gate('api', 'API access', 'Your key is kept and works again as soon as your plan includes API access.') }}
+  {% endif %}
 
   <!-- API Key -->
   <div class="card">
@@ -38,7 +42,7 @@
     <div style="margin-top:18px;display:grid;grid-template-columns:repeat(3,1fr);gap:12px;">
       <div style="border:1px solid var(--border);border-radius:6px;padding:12px;">
         <div style="font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;">Plan</div>
-        <div style="font-size:16px;font-weight:700;color:var(--teal);">{% if config.BILLING_ENABLED %}{{ current_user.plan | capitalize }}{% else %}Beta{% endif %}</div>
+        <div style="font-size:16px;font-weight:700;color:var(--teal);">{% if config.BILLING_ENABLED %}{{ current_user.plan | capitalize }}{% else %}{{ plan_info.badge }}{% endif %}</div>
       </div>
       <div style="border:1px solid var(--border);border-radius:6px;padding:12px;">
         <div style="font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;">Rate Limit</div>

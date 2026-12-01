@@ -46,6 +46,16 @@ _RATE_BUCKETS = {}
 _RATE_WINDOW = 3600  # seconds
 
 
+def _feature_unavailable(feature: str, label: str):
+    """403 for a feature the caller's plan doesn't include (a note, not a crash)."""
+    from utils import plans as _plans
+    return jsonify({
+        "error": "feature_unavailable",
+        "feature": feature,
+        "message": f"{label}: {_plans.note(feature)}.",
+    }), 403
+
+
 # ── Auth + rate-limit decorator ───────────────────────────────────
 
 def _rate_limited(api_key: str, limit: int) -> tuple:
@@ -79,11 +89,20 @@ def require_api_key(fn):
                 "message": "The provided API key is not valid.",
             }), 401
 
-        limit = _PLAN_RATE_LIMITS.get(user.effective_plan, _PLAN_RATE_LIMITS["free"])
+        billing = current_app.config["BILLING_ENABLED"]
+        if not billing:
+            from utils import plans as _plans
+            # Plan gate (billing off). The key is kept, and works again when the
+            # plan includes API access.
+            if not _plans.has_feature(user, "api"):
+                return _feature_unavailable("api", "API access")
+            limit = _plans.api_rate(user)
+        else:
+            limit = _PLAN_RATE_LIMITS.get(user.effective_plan, _PLAN_RATE_LIMITS["free"])
         limited, remaining, reset = _rate_limited(key, limit)
         if limited:
-            plan_label = (user.plan if current_app.config["BILLING_ENABLED"]
-                          else "beta")
+            plan_label = (user.plan if billing
+                          else _plans.plan_name(user.effective_plan))
             resp = jsonify({
                 "error": "rate_limited",
                 "message": f"Rate limit exceeded ({limit}/hour for {plan_label} plan).",
@@ -168,7 +187,7 @@ def me():
     billing = current_app.config["BILLING_ENABLED"]
     return _with_rate_headers(jsonify({
         "email":         user.email,
-        "plan":          user.plan if billing else "beta",
+        "plan":          user.plan if billing else user.effective_plan,
         "api_key":       user.api_key,
         "scan_limit":    user.scan_limit if billing else user.daily_scan_limit,
         "scans_used":    user.scans_this_month() if billing else user.scans_today(),
@@ -240,15 +259,20 @@ def api_submit_scan():
                 "message": f"Monthly scan limit reached ({used}/{limit}).",
             }), 402
     else:
-        # Beta: per-account daily cap, shared with the web UI (-1 = admin).
+        # Per-account daily cap from the plan, shared with the web UI (-1 = admin).
+        from utils import plans as _plans
+        if not _plans.has_feature(user, "domain_scan"):
+            record_scan_request(user, domain, "api", "blocked_plan", attested)
+            return _with_rate_headers(_feature_unavailable("domain_scan", "Domain scans"))
         used  = user.scans_today()
         limit = user.daily_scan_limit
         if limit != -1 and used >= limit:
             record_scan_request(user, domain, "api", "blocked_user_cap", attested)
             return _with_rate_headers((jsonify({
                 "error": "daily_limit_reached",
-                "message": f"Daily beta limit reached ({used}/{limit}). "
-                           "Resets at 00:00 UTC.",
+                "message": f"Daily limit reached for the "
+                           f"{_plans.plan_name(_plans.plan_for(user))} plan "
+                           f"({used}/{limit}). Resets at 00:00 UTC.",
             }), 429))
 
     job_id     = str(uuid.uuid4())
@@ -319,6 +343,16 @@ def api_scan_status(job_id):
     return _with_rate_headers(jsonify(payload))
 
 
+def _siem_gate(user):
+    """SIEM export needs the siem_export feature (billing off). None = allowed."""
+    if current_app.config["BILLING_ENABLED"]:
+        return None
+    from utils import plans as _plans
+    if not _plans.has_feature(user, "siem_export"):
+        return _feature_unavailable("siem_export", "SIEM export")
+    return None
+
+
 @api_bp.route("/api/v1/export/splunk/<job_id>", methods=["GET"])
 @require_api_key
 def api_export_splunk(job_id):
@@ -329,6 +363,9 @@ def api_export_splunk(job_id):
     Returned as a JSON array (newline-delimited also available via ?ndjson=1).
     """
     user    = request.api_user
+    blocked = _siem_gate(user)
+    if blocked:
+        return blocked
     ScanJob = current_app.config["SCAN_JOB_MODEL"]
     job = ScanJob.query.filter_by(id=job_id, user_id=user.id).first()
     if not job:
@@ -338,7 +375,7 @@ def api_export_splunk(job_id):
                         "message": f"Scan status is '{job.status}'."}), 409
 
     data = _load_results(job)
-    epoch = int((job.completed_at or job.created_at or datetime.utcnow())
+    epoch =int((job.completed_at or job.created_at or datetime.utcnow())
                 .replace(tzinfo=timezone.utc).timestamp())
     events = [{
         "time":       epoch,
@@ -364,6 +401,9 @@ def api_export_elastic(job_id):
        "threat.technique.id": mitre_id, "host.domain": target, ...}
     """
     user    = request.api_user
+    blocked = _siem_gate(user)
+    if blocked:
+        return blocked
     ScanJob = current_app.config["SCAN_JOB_MODEL"]
     job = ScanJob.query.filter_by(id=job_id, user_id=user.id).first()
     if not job:
@@ -373,7 +413,7 @@ def api_export_elastic(job_id):
                         "message": f"Scan status is '{job.status}'."}), 409
 
     data = _load_results(job)
-    iso = (job.completed_at or job.created_at or datetime.utcnow()) \
+    iso =(job.completed_at or job.created_at or datetime.utcnow()) \
         .replace(tzinfo=timezone.utc).isoformat()
 
     _ECS_SEV = {"critical": "critical", "high": "high",
@@ -420,7 +460,11 @@ def api_settings():
     if not current_user.api_key:
         current_user.api_key = uuid.uuid4().hex
         db.session.commit()
-    limit = _PLAN_RATE_LIMITS.get(current_user.effective_plan, _PLAN_RATE_LIMITS["free"])
+    if current_app.config["BILLING_ENABLED"]:
+        limit = _PLAN_RATE_LIMITS.get(current_user.effective_plan, _PLAN_RATE_LIMITS["free"])
+    else:
+        from utils import plans as _plans
+        limit = _plans.api_rate(current_user)
     return render_template("api_settings.html", rate_limit=limit)
 
 

@@ -63,10 +63,16 @@ def register():
             if current_app.config["BILLING_ENABLED"]:
                 flash("Account created. You are on the free plan — 1 scan per month.", "success")
             else:
-                flash("Account created. Welcome to the SankofaEye beta.", "success")
+                # New accounts are on Free (no user_plans row = free).
+                from utils import plans as _plans
+                n = _plans.catalog()["free"]["daily_scan_limit"]
+                flash(f"Account created. Welcome to the SankofaEye beta. You are on the "
+                      f"Free plan ({n} scan{'' if n == 1 else 's'} a day).", "success")
             return redirect(url_for("scan.dashboard"))
 
-    return render_template("register.html", invite_required=bool(invite_code))
+    from utils import plans as _plans
+    return render_template("register.html", invite_required=bool(invite_code),
+                           free_plan=_plans.catalog()["free"])
 
 
 @auth_bp.route("/logout")

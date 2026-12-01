@@ -11,6 +11,7 @@
 {% endblock %}
 
 {% block content %}
+{% from "_plan_gate.html" import plan_gate_inline with context %}
 
 {% set pf = ((data.findings if data else {}) or {}).network_preflight or {} %}
 {% if pf and pf.ok == false %}
@@ -46,10 +47,14 @@
     {% endif %}
   </div>
   <div style="display:flex; gap:8px; flex-wrap:wrap;">
+    {% if config.BILLING_ENABLED or has_feature('pdf_report') %}
     <a href="{{ url_for('reports.download_report', job_id=job.id, report_type='full') }}"
        class="btn btn-primary">Full Report PDF</a>
+    {% else %}{{ plan_gate_inline('pdf_report', 'Full report PDF') }}{% endif %}
+    {% if config.BILLING_ENABLED or has_feature('exec_onepager') %}
     <a href="{{ url_for('reports.download_report', job_id=job.id, report_type='exec') }}"
        class="btn btn-gold">Executive Summary</a>
+    {% else %}{{ plan_gate_inline('exec_onepager', 'Executive summary') }}{% endif %}
     <a href="{{ url_for('tracker.view', job_id=job.id) }}" class="btn btn-outline">Remediation Tracker</a>
     <a href="{{ url_for('reports.download_report', job_id=job.id, report_type='json') }}"
        class="btn btn-outline">Raw JSON</a>
@@ -63,7 +68,8 @@
 <!-- ── Phase 5H: Aegis-INT Natural Language Query ── -->
 <div class="card">
   <h2>🧠 Ask Aegis-INT</h2>
-  {% if current_user.effective_plan in ['professional', 'enterprise'] %}
+  {# Billing off: every logged-in user, limited by the daily AI cap #}
+  {% if not config.BILLING_ENABLED or current_user.effective_plan in ['professional', 'enterprise'] %}
   <p style="font-size:12px;color:var(--muted);margin-bottom:14px;">
     Ask plain-English questions about these findings. Answers are framed in the
     West Africa threat context with MITRE technique references.
@@ -176,7 +182,7 @@
 {% endblock %}
 
 {% block extra_js %}
-{% if current_user.effective_plan in ['professional', 'enterprise'] %}
+{% if not config.BILLING_ENABLED or current_user.effective_plan in ['professional', 'enterprise'] %}
 <script>
 (function () {
   const jobId   = {{ job.id | tojson }};

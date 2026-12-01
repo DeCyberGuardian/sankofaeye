@@ -6,7 +6,7 @@ disagree. Values come from config.yaml with optional env overrides:
 
     billing_enabled            env BILLING_ENABLED   (true/false/1/0/yes/no)
     twilio_enabled             env TWILIO_ENABLED    (WhatsApp/SMS master switch)
-    beta_daily_scan_limit      env BETA_DAILY_SCAN_LIMIT
+    beta_daily_scan_limit      env BETA_DAILY_SCAN_LIMIT (retired: plans set the limit, utils/plans.py)
     beta_daily_ai_query_limit  env BETA_DAILY_AI_QUERY_LIMIT
     admin emails               env ADMIN_EMAILS only (comma-separated; unset = no admins)
     beta_invite_code           env BETA_INVITE_CODE  (empty = open registration)
@@ -89,16 +89,19 @@ def exec_exposure_enabled() -> bool:
 
 def operator_settings() -> dict:
     """
-    {"name", "privacy_contact"}. Env OPERATOR_NAME / OPERATOR_PRIVACY_CONTACT override
-    config.yaml `operator:` (an empty env value falls back to config), so real or test
-    values never need to go into config.yaml.
+    {"name", "privacy_contact", "sales_contact"}. Env OPERATOR_NAME /
+    OPERATOR_PRIVACY_CONTACT / OPERATOR_SALES_CONTACT override config.yaml `operator:`
+    (an empty env value falls back to config), so real or test values never need to go
+    into config.yaml. The sales contact (plan upgrades) falls back to the privacy contact.
     """
     op = _yaml().get("operator") or {}
     def pick(env, key):
         v = (os.getenv(env) or "").strip()
         return v or str(op.get(key) or "").strip()
+    privacy = pick("OPERATOR_PRIVACY_CONTACT", "privacy_contact")
     return {"name": pick("OPERATOR_NAME", "name"),
-            "privacy_contact": pick("OPERATOR_PRIVACY_CONTACT", "privacy_contact")}
+            "privacy_contact": privacy,
+            "sales_contact": pick("OPERATOR_SALES_CONTACT", "sales_contact") or privacy}
 
 
 def public_base_url() -> str:
@@ -158,9 +161,17 @@ _scan_owner = contextvars.ContextVar("sankofaeye_scan_owner", default=None)
 
 
 @contextmanager
-def scan_owner(email):
-    """Mark the scan running inside this block as owned by `email`."""
-    token = _scan_owner.set(email)
+def scan_owner(email, features=None, alert_to=None, kind="manual"):
+    """Mark the scan running inside this block as owned by `email`.
+    `features`: the owner's plan features (set), or None = not supplied.
+    `alert_to`: where the owner's alert e-mails go (confirmed alert address, else
+    the account e-mail). `kind`: "manual" or "scheduled" (source budgets)."""
+    token = _scan_owner.set({
+        "email": email,
+        "features": None if features is None else frozenset(features),
+        "alert_to": alert_to or email,
+        "kind": kind if kind in ("manual", "scheduled") else "manual",
+    })
     try:
         yield
     finally:
@@ -170,4 +181,38 @@ def scan_owner(email):
 def current_scan_owner_is_admin() -> bool:
     """True for admin-owned scans and for owner-less runs (CLI)."""
     owner = _scan_owner.get()
-    return owner is None or is_admin_email(owner)
+    return owner is None or is_admin_email(owner["email"])
+
+
+def current_scan_owner_allows(feature) -> bool:
+    """Plan gate inside the scan pipeline. Owner-less (CLI) and admin scans: always.
+    Otherwise the owner's plan features decide; features not supplied = not allowed."""
+    owner = _scan_owner.get()
+    if owner is None or is_admin_email(owner["email"]):
+        return True
+    return owner["features"] is not None and feature in owner["features"]
+
+
+def current_scan_kind() -> str:
+    """"manual" (web, API, CLI) or "scheduled" (monitoring)."""
+    owner = _scan_owner.get()
+    return owner["kind"] if owner else "manual"
+
+
+def current_scan_user_recipient():
+    """The non-admin owner's alert recipient, or None for admin / CLI scans."""
+    owner = _scan_owner.get()
+    if owner is None or is_admin_email(owner["email"]):
+        return None
+    return owner["alert_to"] or owner["email"] or None
+
+
+def scan_alert_targets(config) -> tuple:
+    """(email, phone) for pipeline alerts. config.alerts is used ONLY for admin and
+    owner-less (CLI) scans; a user's scan alerts go to that user alone (no phone)."""
+    user_to = current_scan_user_recipient()
+    owner = _scan_owner.get()
+    if owner is not None and not is_admin_email(owner["email"]):
+        return (user_to, None)
+    alerts = (config or {}).get("alerts", {}) or {}
+    return (alerts.get("email"), alerts.get("phone"))

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Plans{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div class="container">
+    <h1>Plans</h1>
+    <p>{{ brand.tool }} is in beta. Plans are arranged with us directly: there is no online
+       payment. Choose a plan and get in touch, and we'll set it up on your account.</p>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:16px;">
+  {% for p in plans %}
+  <div class="card pricing-card" data-plan="{{ p.key }}"
+       style="margin:0; display:flex; flex-direction:column;{% if current == p.key %} border:2px solid var(--teal);{% endif %}">
+    <h2 style="margin-bottom:4px;">{{ p.name }}</h2>
+    {% if current == p.key %}<div style="font-size:11px;font-weight:700;color:var(--teal);text-transform:uppercase;">Your current plan</div>{% endif %}
+    <div class="price" style="font-size:20px;font-weight:800;color:var(--teal);margin:10px 0;">
+      {{ p.price_text if p.price_text else 'Contact us' }}
+    </div>
+    <div style="font-size:13px;margin-bottom:10px;">
+      <strong>{{ p.daily_scan_limit }}</strong> scan{{ '' if p.daily_scan_limit == 1 else 's' }} per day
+    </div>
+    <ul style="font-size:13px; padding-left:18px; margin:0 0 16px; flex:1;">
+      {% for f in p.features %}<li>{{ feature_labels[f] }}</li>{% endfor %}
+    </ul>
+    {% if current != p.key %}
+      {% if sales_contact %}
+      {% set subject = 'SankofaEye plan: ' ~ p.name %}
+      {% set body = ('Account: ' ~ current_user.email ~ '\n') if current_user.is_authenticated else '' %}
+      <a class="btn {{ 'btn-outline' if p.key == 'free' else 'btn-gold' }}"
+         href="mailto:{{ sales_contact }}?subject={{ subject | urlencode }}{% if body %}&body={{ body | urlencode }}{% endif %}">
+        {{ 'Contact us' if not p.price_text else ('Upgrade to ' ~ p.name if current else 'Get ' ~ p.name) }}
+      </a>
+      {% else %}
+      <div style="font-size:12px;color:var(--muted);">Ask your account manager.</div>
+      {% endif %}
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+<p style="font-size:12px;color:var(--muted);margin-top:16px;">
+  Scan limits reset at 00:00 UTC. Downgrades and expiry delete nothing: settings and
+  reports are kept and work again when the plan is restored.
+</p>
+{% endblock %}

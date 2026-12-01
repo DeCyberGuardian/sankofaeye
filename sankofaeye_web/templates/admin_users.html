@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Users &amp; plans{% endblock %}
+
+{% block page_header %}
+<div class="page-header">
+  <div class="container">
+    <h1>Users &amp; plans</h1>
+    <p>Assign a plan and an optional expiry date. There is no online payment. A plan is
+       valid through its expiry date (UTC); after that the user falls back to Free. Nothing
+       is deleted on a downgrade or expiry. Every change is recorded below.</p>
+  </div>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <h2>Users</h2>
+  <table>
+    <thead>
+      <tr><th>E-mail</th><th>Current plan</th><th>Expiry</th><th>Scans today</th>
+          <th>Created</th><th>Set plan</th></tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      {% set u = r.user %}
+      <tr>
+        <td>{{ u.email }}{% if u.is_admin %} <span class="badge">admin</span>{% endif %}</td>
+        <td><strong>{{ plans[r.current].name if r.current in plans else r.current }}</strong>
+          {% if r.expired %}<div style="font-size:11px;color:var(--red);">{{ plans[r.row.plan].name if r.row.plan in plans else r.row.plan }} expired</div>{% endif %}</td>
+        <td style="font-size:12px;">
+          {% if r.row and r.row.expires_on %}{{ r.row.expires_on.isoformat() }}{% else %}—{% endif %}
+        </td>
+        <td>{{ r.scans_today }}</td>
+        <td style="font-size:12px;color:var(--muted);">{{ u.created_at.strftime('%d %b %Y') if u.created_at else '' }}</td>
+        <td>
+          <form method="POST" action="{{ url_for('admin.set_user_plan', user_id=u.id) }}"
+                style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <select name="plan" aria-label="Plan for {{ u.email }}">
+              {% for key, p in plans.items() %}
+              <option value="{{ key }}" {% if (r.row.plan if r.row else 'free') == key %}selected{% endif %}>{{ p.name }}</option>
+              {% endfor %}
+            </select>
+            <input type="date" name="expires_on" min="{{ today.isoformat() }}"
+                   value="{{ r.row.expires_on.isoformat() if r.row and r.row.expires_on and not r.expired else '' }}"
+                   aria-label="Expiry date for {{ u.email }} (optional)">
+            <button type="submit" class="btn btn-outline btn-sm">Save</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="card">
+  <h2>Plan changes (latest 100)</h2>
+  {% if changes %}
+  <table>
+    <thead>
+      <tr><th>When (UTC)</th><th>User</th><th>From</th><th>To</th><th>Changed by</th></tr>
+    </thead>
+    <tbody>
+      {% for c in changes %}
+      <tr>
+        <td style="font-size:12px;">{{ c.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+        <td>{{ c.user_email }}</td>
+        <td>{{ c.old_plan or 'free' }}{% if c.old_expires_on %} (until {{ c.old_expires_on.isoformat() }}){% endif %}</td>
+        <td>{{ c.new_plan }}{% if c.new_expires_on %} (until {{ c.new_expires_on.isoformat() }}){% endif %}</td>
+        <td>{{ c.changed_by }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p style="color:var(--muted);font-size:13px;">No plan changes yet.</p>
+  {% endif %}
+</div>
+{% endblock %}

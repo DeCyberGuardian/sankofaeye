@@ -2,7 +2,8 @@
 
 import os
 import json
-from flask import Blueprint, render_template, send_file, abort, current_app
+from flask import (Blueprint, render_template, send_file, abort, current_app, flash,
+                   redirect, request, url_for)
 from flask_login import login_required, current_user
 from utils.attack_path import build_attack_path
 
@@ -26,6 +27,17 @@ def list_reports():
 def download_report(job_id, report_type):
     ScanJob = current_app.config["SCAN_JOB_MODEL"]
     job     = ScanJob.query.filter_by(id=job_id, user_id=current_user.id).first_or_404()
+
+    # Plan gate (billing off). Reports are never deleted: a gated report is still
+    # stored and downloads again as soon as the plan includes it.
+    gate = {"full": ("pdf_report", "Full PDF report"),
+            "exec": ("exec_onepager", "Executive one-pager")}.get(report_type)
+    if gate and not current_app.config["BILLING_ENABLED"]:
+        from utils import plans as _plans
+        if not _plans.has_feature(current_user, gate[0]):
+            flash(f"{gate[1]}: {_plans.note(gate[0])}. The report is kept and can be "
+                  "downloaded once your plan includes it.", "warning")
+            return redirect(request.referrer or url_for("reports.list_reports"))
 
     if report_type == "full" and job.pdf_path and os.path.exists(job.pdf_path):
         return send_file(job.pdf_path, as_attachment=True,

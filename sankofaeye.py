@@ -51,6 +51,8 @@ from utils.remediation_tracker import RemediationTracker
 from monitoring.phishing_detector import detect_phishing_infrastructure
 from monitoring.persona_monitor import monitor_personas
 from alerts.alert_engine import dispatch_alert
+from utils.billing_flag import scan_alert_targets
+from utils import source_budget
 from reports.executive_onepager import generate as generate_exec_onepager
 
 
@@ -102,6 +104,56 @@ def report_only(json_path: str, config: dict, output_dir: str) -> None:
 
     log.info("[report-only] Done.")
 
+
+
+def apply_source_budgets(module_map, results, log):
+    """Drop sources whose daily budget is reached (config source_budgets). They are
+    reported as "Not checked: daily budget reached", never as clean. Scheduled
+    scans only use what manual scans leave (utils/source_budget.py)."""
+    for key in list(module_map):
+        if not source_budget.try_consume(key):
+            module_map.pop(key)
+            results[key] = source_budget.skipped_result(key, results.get(key))
+            log.warning(f"[Budget] {key}: daily budget reached — not checked")
+
+
+def lookalike_check(domain, findings, scoring, config, log):
+    """Phase 5A. Skipped when the scan owner's plan lacks lookalike_domains: then
+    recorded as 'Not checked: available on <Plan>' (never as clean, no alert)."""
+    from utils.coverage import entry as _cov_entry, plan_skipped as _cov_plan_skipped
+    from utils.plans import plan_skip_reason
+    skip = plan_skip_reason("lookalike_domains")
+    if skip:
+        log.info(f"[Phase5A] Lookalike/phishing detection not run: {skip}")
+        findings["phishing_intel"] = {"status": "skipped", "reason": skip}
+        findings.setdefault("data_coverage", []).append(_cov_plan_skipped("lookalike", skip))
+        return
+    log.info("[Phase5A] Running phishing infrastructure detection...")
+    try:
+        phishing_intel = detect_phishing_infrastructure(domain, days_back=7)
+        findings["phishing_intel"] = phishing_intel
+        findings.setdefault("data_coverage", []).append(_cov_entry("lookalike", "ok"))
+        if phishing_intel.get("total_threats", 0) > 0:
+            log.warning(
+                f"[Phase5A] 🚨 {phishing_intel['total_threats']} phishing threat(s) detected "
+                f"targeting {domain}"
+            )
+            # Dispatch phishing alert (owner only for user scans; config.alerts for admin/CLI)
+            alert_email, alert_phone = scan_alert_targets(config)
+            if alert_email or alert_phone:
+                dispatch_alert(
+                    alert_type="PHISHING_ALERT",
+                    domain=domain,
+                    detail=phishing_intel.get("summary", ""),
+                    score=scoring.get("score"),
+                    email=alert_email,
+                    phone=alert_phone,
+                )
+    except Exception as e:
+        log.warning(f"[Phase5A] Phishing detection error: {e}")
+        findings["phishing_intel"] = {}
+        findings.setdefault("data_coverage", []).append(
+            _cov_entry("lookalike", "error", str(e)))
 
 
 def run_scan(domain: str, config: dict, output_dir: str, sector: str = None,
@@ -301,6 +353,9 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None,
                                         securitytrails_mod.MAX_HISTORY)},
         )
 
+    # ── Per-source daily budgets (manual scans first) ─────────
+    apply_source_budgets(module_map, results, log)
+
     # ── Run parallel modules ──────────────────────────────────
     log.info(f"Running {len(module_map)} module(s) in parallel...")
 
@@ -317,7 +372,8 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None,
                 log.error(f"Module [{key}] raised an exception: {e}")
 
     # ── HIBP re-run with harvested emails ─────────────────────
-    if modules_cfg.get("hibp", False) and results["harvester"].get("emails"):
+    if (modules_cfg.get("hibp", False) and results["harvester"].get("emails")
+            and results["hibp"].get("status") != source_budget.STATUS):
         results["hibp"] = hibp_mod.run(
             domain,
             emails=results["harvester"]["emails"],
@@ -325,7 +381,10 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None,
         )
 
     # ── URLhaus host lookups (third-party only), post-parallel ──
-    if modules_cfg.get("urlhaus", True):
+    if modules_cfg.get("urlhaus", True) and not source_budget.try_consume("urlhaus"):
+        log.warning("[Budget] urlhaus: daily budget reached — not checked")
+        results["urlhaus"] = source_budget.skipped_result("urlhaus", results["urlhaus"])
+    elif modules_cfg.get("urlhaus", True):
         try:
             results["urlhaus"] = threatintel_mod.run_urlhaus(
                 domain,
@@ -484,31 +543,7 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None,
         findings["security_headers"] = {}
 
     # ── Phase 5A: Phishing Infrastructure Detection ─────────────
-    log.info("[Phase5A] Running phishing infrastructure detection...")
-    phishing_intel = {}
-    try:
-        phishing_intel = detect_phishing_infrastructure(domain, days_back=7)
-        findings["phishing_intel"] = phishing_intel
-        if phishing_intel.get("total_threats", 0) > 0:
-            log.warning(
-                f"[Phase5A] 🚨 {phishing_intel['total_threats']} phishing threat(s) detected "
-                f"targeting {domain}"
-            )
-            # Dispatch phishing alert
-            alert_email = config.get("alerts", {}).get("email")
-            alert_phone = config.get("alerts", {}).get("phone")
-            if alert_email or alert_phone:
-                dispatch_alert(
-                    alert_type="PHISHING_ALERT",
-                    domain=domain,
-                    detail=phishing_intel.get("summary", ""),
-                    score=scoring.get("score"),
-                    email=alert_email,
-                    phone=alert_phone,
-                )
-    except Exception as e:
-        log.warning(f"[Phase5A] Phishing detection error: {e}")
-        findings["phishing_intel"] = {}
+    lookalike_check(domain, findings, scoring, config, log)
 
     # ── Phase 5B: New finding alerts ─────────────────────────────
     try:
@@ -516,8 +551,7 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None,
             f for f in scoring.get("findings", [])
             if f.get("severity") in ("critical", "high")
         ]
-        alert_email = config.get("alerts", {}).get("email")
-        alert_phone = config.get("alerts", {}).get("phone")
+        alert_email, alert_phone = scan_alert_targets(config)
         if new_critical_high and (alert_email or alert_phone):
             detail = (
                 f"{len(new_critical_high)} critical/high finding(s): "
@@ -591,10 +625,9 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None,
             log.warning(
                 f"[Phase5F] 🎭 {persona['total']} persona/brand hit(s) detected"
             )
-            alert_email = config.get("alerts", {}).get("email")
-            alert_phone = config.get("alerts", {}).get("phone")
+            alert_email, alert_phone = scan_alert_targets(config)
             if alert_email or alert_phone:
-                ex = ", ".join(persona.get("executives_found", [])) or "—"
+                ex =", ".join(persona.get("executives_found", [])) or "—"
                 br = ", ".join(persona.get("brand_hits", [])) or "—"
                 dispatch_alert(
                     alert_type="PERSONA_ALERT",
@@ -637,6 +670,10 @@ def run_scan(domain: str, config: dict, output_dir: str, sector: str = None,
         log.info(f"[Phase5G] Supplier risk skipped — not applicable to "
                  f"'{sector}' sector")
         findings["supplier_risk"] = {}
+
+    # Re-assess completeness now that late coverage rows (lookalike, persona) exist,
+    # so a check skipped by plan counts like any other not-checked source.
+    scoring.update(assess_completeness(findings, config))
 
     # ── Save JSON dump (after all enrichment) ─────────────────
     # Persisted late so compliance, benchmark, remediation, attack_path
