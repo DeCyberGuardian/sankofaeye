@@ -1093,8 +1093,11 @@ def email_results_pdf(*, recipient, email_hmac, pdf, filename, ref, eng_id, resu
     stored, verified row, never a form value. (ok, message)."""
     db = _db()
     if pdf_send_count(ref) >= PDF_MAX_SENDS:
+        _console(f"pdf e-mail refused: {ref} limit {PDF_MAX_SENDS} reached")
         return False, f"You've already e-mailed this report {PDF_MAX_SENDS} times."
-    if exec_mailer.sending_blockers():
+    blockers = exec_mailer.sending_blockers()
+    if blockers:
+        _console(f"pdf e-mail blocked: {ref} — " + "; ".join(blockers))   # names, never values
         return False, "E-mail is not available right now."
     op = billing_flag.operator_settings()
     ctx = dict(operator=op["name"], results_url=results_url)
