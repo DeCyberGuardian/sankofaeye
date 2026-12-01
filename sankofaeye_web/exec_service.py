@@ -11,6 +11,7 @@ Sending is restart-safe and never double-sends:
 Max `emails_per_minute` (default 20) e-mails per engagement per rolling minute.
 """
 
+import re
 import sys
 import threading
 import time
@@ -791,7 +792,319 @@ def purge_expired(now=None) -> dict:
         out["engagements"] += 1 if touched else 0
     out["tokens"] = m.WithdrawToken.query.filter(
         m.WithdrawToken.expires_at <= now - timedelta(days=30)).delete(synchronize_session=False)
+    out["self_checks"] = purge_self_checks(now)
     audit("purge_run", "system", None, None, "ok",
           " ".join(f"{k}={v}" for k, v in out.items()))
     db.session.commit()
     return out
+
+
+# ══ Own-address e-mail check ("Email check" tab; switch email_check_enabled) ══
+# Any address the user can receive mail at. Ownership + consent = the single-use link
+# sent to that address: nothing goes to any source until its owner presses "Run the
+# check". Same sources (exec_sources.run_all), minimisation, tiers and "Not checked"
+# rules as the executive check; shares the source budgets (e.g. XposedOrNot).
+
+SELF_CHECK_SUBJECT = "Confirm your SankofaEye email check"
+SELF_NOTICE_VERSION = "2026-12-01.1"      # own-address privacy notice (⚖ legal review)
+SELF_CONFIRM_HOURS = 24
+SELF_RESULT_DAYS = 30
+SELF_MAX_ATTEMPTS = 3
+SELF_MAX_PENDING = 5                     # unused links per requesting user
+SELF_MAX_LINKS_PER_ADDRESS_DAY = 3       # links to one address per 24 h (all users)
+SELF_SAME_ADDRESS_DAYS = 7               # XposedOrNot caches ~8 days: no faster re-checks
+
+_ADDR_RE = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]{2,}$")
+
+
+def mask_email(email) -> str:
+    """'stepheno@gmail.com' → 's***o@g***.com' (who requested a link, shown to its owner)."""
+    local, _, domain = str(email or "").partition("@")
+    if not local or not domain:
+        return "***"
+    lm = local[0] + "***" + (local[-1] if len(local) > 1 else "")
+    parts = domain.split(".")
+    return f"{lm}@{parts[0][:1]}***.{parts[-1]}" if len(parts) > 1 else f"{lm}@***"
+
+
+def _self_now():
+    return core.utcnow()
+
+
+def self_check_runs_in_period(user, days, now=None) -> int:
+    m = _m()
+    since = (now or _self_now()) - timedelta(days=days)
+    return m.SelfCheck.query.filter(m.SelfCheck.user_id == user.id,
+                                    m.SelfCheck.confirmed_at.isnot(None),
+                                    m.SelfCheck.confirmed_at > since).count()
+
+
+def self_check_quota(user):
+    """{"limit", "days", "used", "next"}; limit None = unlimited (admins)."""
+    from utils import plans
+    limit, days = plans.email_check_limit(user)
+    used = self_check_runs_in_period(user, days) if limit is not None else 0
+    nxt = None
+    if limit is not None and used >= limit:
+        m = _m()
+        oldest = (m.SelfCheck.query.filter(m.SelfCheck.user_id == user.id,
+                                           m.SelfCheck.confirmed_at.isnot(None),
+                                           m.SelfCheck.confirmed_at > _self_now() - timedelta(days=days))
+                  .order_by(m.SelfCheck.confirmed_at).first())
+        nxt = oldest.confirmed_at + timedelta(days=days) if oldest else None
+    return {"limit": limit, "days": days, "used": used, "next": nxt}
+
+
+def _recent_check_of(email_hmac, now=None):
+    """A check of this address that ran in the last 7 days (any requester)."""
+    m = _m()
+    since = (now or _self_now()) - timedelta(days=SELF_SAME_ADDRESS_DAYS)
+    return (m.SelfCheck.query.filter(m.SelfCheck.email_hmac == email_hmac,
+                                     m.SelfCheck.confirmed_at.isnot(None),
+                                     m.SelfCheck.confirmed_at > since,
+                                     m.SelfCheck.status.in_(("queued", "running", "done", "failed")))
+            .order_by(m.SelfCheck.confirmed_at.desc()).first())
+
+
+def self_check_latest(user):
+    m = _m()
+    return (m.SelfCheck.query.filter_by(user_id=user.id)
+            .order_by(m.SelfCheck.created_at.desc(), m.SelfCheck.id.desc()).first())
+
+
+def _send_self_link(row, address, token, requester, kind="confirm") -> tuple:
+    op = billing_flag.operator_settings()
+    ctx = dict(url=exec_mailer.link(f"/email-check/c/{token}"), hours=SELF_CONFIRM_HOURS,
+               operator=op["name"], requester=mask_email(requester), kind=kind,
+               privacy_url=exec_mailer.link("/email-check/privacy"),
+               until=row.expires_at.strftime("%d %B %Y"))
+    subject = SELF_CHECK_SUBJECT if kind == "confirm" else "Your SankofaEye email check results"
+    msg = exec_mailer.build_message(address, subject,
+                                    render_template("email/self_check_confirm.txt", **ctx),
+                                    render_template("email/self_check_confirm.html", **ctx))
+    ok, err = exec_mailer.send(msg)
+    _log(None, "selfcheck", row.email_hmac, ok, err)
+    return ok, err
+
+
+def request_self_check(user, address) -> tuple:
+    """(ok, message). Sends a single-use link to `address`; nothing is looked up yet."""
+    m, db = _m(), _db()
+    address = str(address or "").strip().lower()
+    if not _ADDR_RE.match(address) or len(address) > 254:
+        return False, "Enter one valid e-mail address."
+    if exec_mailer.sending_blockers() or not exec_crypto.data_key_configured():
+        return False, "Email checks are not available right now."
+    now = _self_now()
+    ehash = core.email_hash(address)
+    # anti-spam: links to one address per day (all requesters), pending links per user
+    if m.SelfCheck.query.filter(m.SelfCheck.email_hmac == ehash,
+                                m.SelfCheck.created_at > now - timedelta(days=1)).count() \
+            >= SELF_MAX_LINKS_PER_ADDRESS_DAY:
+        return False, "Too many links have been sent to that address today. Try again tomorrow."
+    if m.SelfCheck.query.filter(m.SelfCheck.user_id == user.id, m.SelfCheck.status == "pending",
+                                m.SelfCheck.expires_at > now).count() >= SELF_MAX_PENDING:
+        return False, (f"You have {SELF_MAX_PENDING} unused links waiting. Use or let one "
+                       "expire (24 hours) before requesting another.")
+    # same address checked in the last 7 days → point to (re-send) those results
+    recent = _recent_check_of(ehash, now)
+    if recent:
+        token = core.new_token()
+        recent.token_hmac = core.token_hash(token, "selfcheck")
+        db.session.add(m.SelfCheck(          # counts toward the per-address daily cap only
+            user_id=user.id, email_hmac=ehash, email_enc=exec_crypto.encrypt(address),
+            status="cancelled", token_hmac=core.token_hash(core.new_token(), "selfcheck"),
+            created_at=now, expires_at=now + timedelta(hours=SELF_CONFIRM_HOURS)))
+        ok, _err = _send_self_link(recent, address, token, user.email, kind="existing")
+        audit("selfcheck_resent", "user", f"user:{user.id}", None, "sent" if ok else "failed")
+        db.session.commit()
+        if not ok:
+            return False, "The e-mail could not be sent. Try again later."
+        return True, (f"{address} was checked on {recent.confirmed_at:%d %B %Y}. Addresses can "
+                      f"be re-checked once every {SELF_SAME_ADDRESS_DAYS} days, so we've e-mailed "
+                      "the link to those results to that address instead.")
+    q = self_check_quota(user)
+    if q["limit"] is not None and q["used"] >= q["limit"]:
+        return False, _quota_message(q)
+    token = core.new_token()
+    row = m.SelfCheck(user_id=user.id, email_hmac=ehash, email_enc=exec_crypto.encrypt(address),
+                      status="pending", token_hmac=core.token_hash(token, "selfcheck"),
+                      created_at=now, expires_at=now + timedelta(hours=SELF_CONFIRM_HOURS))
+    db.session.add(row)
+    db.session.flush()
+    ok, _err = _send_self_link(row, address, token, user.email)
+    if not ok:
+        db.session.delete(row)
+        db.session.commit()
+        return False, "The confirmation e-mail could not be sent. Try again later."
+    audit("selfcheck_requested", "user", f"user:{user.id}", None, "ok")
+    db.session.commit()
+    return True, (f"We've e-mailed a link to {address}. Nothing is checked until it's opened "
+                  "there and \"Run the check\" is pressed.")
+
+
+def _quota_message(q) -> str:
+    per = "day" if q["days"] == 1 else f"{q['days']} days"
+    nxt = f" Next: {q['next']:%d %B %Y %H:%M} UTC." if q.get("next") else ""
+    return f"Your plan allows {q['limit']} email check(s) per {per}.{nxt}"
+
+
+def self_check_for_token(token):
+    m = _m()
+    try:
+        row = m.SelfCheck.query.filter_by(token_hmac=core.token_hash(token, "selfcheck")).first()
+    except core.PepperMissing:
+        return None
+    if not row or row.status == "cancelled" or _self_now() >= row.expires_at:
+        return None
+    return row
+
+
+def self_check_requester(row) -> str:
+    from flask import current_app as _app
+    u = _db().session.get(_app.config["USER_MODEL"], row.user_id)
+    return mask_email(u.email) if u else "***"
+
+
+def confirm_self_check(row) -> tuple:
+    """The mailbox owner pressed "Run the check". (ok, message)."""
+    db = _db()
+    now = _self_now()
+    if row.status == "pending":
+        other = _recent_check_of(row.email_hmac, now)
+        if other and other.id != row.id:
+            row.status = "cancelled"
+            db.session.commit()
+            return False, (f"This address was already checked on {other.confirmed_at:%d %B %Y}. "
+                           "Use the link in that results e-mail.")
+        from flask import current_app as _app
+        user = db.session.get(_app.config["USER_MODEL"], row.user_id)
+        q = self_check_quota(user) if user else {"limit": 0, "used": 0, "days": 1}
+        if q["limit"] is not None and q["used"] >= q["limit"]:
+            return False, "The requester's plan limit for email checks has been reached. " \
+                          "Nothing was checked."
+        row.confirmed_at = now                      # counted against the plan from here
+        row.expires_at = now + timedelta(days=SELF_RESULT_DAYS)
+    if row.status in ("pending", "failed") and (row.attempts or 0) < SELF_MAX_ATTEMPTS:
+        row.status = "queued"
+        audit("selfcheck_confirmed", "user", f"user:{row.user_id}", None, "ok",
+              f"notice={SELF_NOTICE_VERSION}")
+        db.session.commit()
+        start_self_checker(current_app._get_current_object(), row.id)
+    return True, ""
+
+
+def cancel_self_check(row) -> None:
+    """'I didn't request this': nothing is checked; the requester is not told who."""
+    db = _db()
+    row.status = "cancelled"
+    audit("selfcheck_not_requested", "user", f"user:{row.user_id}", None, "ok")
+    db.session.commit()
+
+
+def run_self_check(row_id, sleep=None) -> str:
+    m, db = _m(), _db()
+    claimed = (m.SelfCheck.query.filter_by(id=row_id, status="queued")
+               .update({"status": "running", "started_at": _self_now(),
+                        "attempts": m.SelfCheck.attempts + 1}, synchronize_session=False))
+    db.session.commit()                              # claim before any network call
+    if claimed != 1:
+        return "skipped"
+    row = db.session.get(m.SelfCheck, row_id)
+    reason = ""
+    try:
+        if not exec_crypto.data_key_configured():
+            raise RuntimeError("EXEC_DATA_KEY not set")
+        email = exec_crypto.decrypt(row.email_enc)
+        results, transient = exec_sources.run_all(email, _checks(), sleep)
+    except Exception as e:
+        results, transient = None, True
+        reason = exec_sources._safe_error(e)
+    db.session.expire_all()
+    row = db.session.get(m.SelfCheck, row_id)
+    if row is None or row.status == "cancelled":     # deleted meanwhile: store nothing
+        return "skipped"
+    now = _self_now()
+    if transient:
+        if results is not None:
+            reason = "; ".join(f"{k}: {v.get('reason')}" for k, v in results["sources"].items()
+                               if v.get("status") == "failed")
+        row.status, row.last_error = "failed", core.redact(reason, limit=200)
+        audit("selfcheck_failed", "system", f"selfcheck:{row.id}", None, "failed", row.last_error)
+        db.session.commit()
+        return "failed"
+    tier, partial = core.assess_tier(results, now.date())
+    results["checked_at"] = now.strftime("%Y-%m-%d")
+    row.results_enc = exec_crypto.encrypt(_json.dumps(results))
+    row.tier_enc = exec_crypto.encrypt(tier)
+    row.partial, row.status, row.finished_at, row.last_error = partial, "done", now, None
+    audit("selfcheck_finished", "system", f"selfcheck:{row.id}", None, "ok",
+          _source_outcomes(results))
+    db.session.commit()
+    return "done"
+
+
+def start_self_checker(app, row_id):
+    """Background run (inline when EXEC_CHECK_INLINE, e.g. tests)."""
+    if app.config.get("EXEC_CHECK_INLINE"):
+        return run_self_check(row_id)
+
+    def run():
+        with app.app_context():
+            try:
+                run_self_check(row_id)
+            except Exception as e:
+                _console(f"self-check error: {exec_sources._safe_error(e)}")
+    threading.Thread(target=run, daemon=True, name=f"exec-selfcheck-{row_id}").start()
+    return None
+
+
+def delete_self_check(row) -> None:
+    db = _db()
+    audit("selfcheck_deleted", "user", f"user:{row.user_id}", None, "ok")
+    db.session.delete(row)
+    db.session.commit()
+
+
+def purge_self_checks(now=None) -> int:
+    """Unconfirmed/cancelled links after 24 h; results after 30 days."""
+    m = _m()
+    now = now or _self_now()
+    return m.SelfCheck.query.filter(m.SelfCheck.expires_at <= now).delete(
+        synchronize_session=False)
+
+
+# ══ Results PDFs: e-mailed only to the checked (verified) address ═════════════
+
+PDF_SUBJECT = "Your SankofaEye security report (PDF)"
+PDF_MAX_SENDS = 2
+
+
+def pdf_send_count(ref) -> int:
+    """Successful PDF e-mails for one check (ref "selfcheck:<id>" / "check:<id>"),
+    counted from the audit log — no schema change."""
+    m = _m()
+    return m.Audit.query.filter_by(event="results_pdf_emailed", actor_ref=ref,
+                                   outcome="sent").count()
+
+
+def email_results_pdf(*, recipient, email_hmac, pdf, filename, ref, eng_id, results_url) -> tuple:
+    """Send the PDF to `recipient` — the caller passes the checked address read from the
+    stored, verified row, never a form value. (ok, message)."""
+    db = _db()
+    if pdf_send_count(ref) >= PDF_MAX_SENDS:
+        return False, f"You've already e-mailed this report {PDF_MAX_SENDS} times."
+    if exec_mailer.sending_blockers():
+        return False, "E-mail is not available right now."
+    op = billing_flag.operator_settings()
+    ctx = dict(operator=op["name"], results_url=results_url)
+    msg = exec_mailer.build_message(recipient, PDF_SUBJECT,
+                                    render_template("email/results_pdf.txt", **ctx),
+                                    render_template("email/results_pdf.html", **ctx))
+    msg.add_attachment(pdf, maintype="application", subtype="pdf", filename=filename)
+    ok, err = exec_mailer.send(msg)
+    _log(eng_id, "results_pdf", email_hmac, ok, err)
+    audit("results_pdf_emailed", "user", ref, eng_id, "sent" if ok else "failed")
+    db.session.commit()
+    return (True, "We've e-mailed the PDF to the checked address.") if ok else \
+        (False, "The e-mail could not be sent. Try again later.")

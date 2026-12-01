@@ -288,12 +288,25 @@ def run_exec_purge(app_instance) -> dict:
     return out
 
 
+def run_email_check_purge(app_instance) -> int:
+    """Own-address e-mail check retention (unused links 24 h, results 30 days)."""
+    with app_instance.app_context():
+        import exec_service
+        n = exec_service.purge_self_checks()
+        exec_service.audit("email_check_purge_run", "system", None, None, "ok", f"deleted={n}")
+        exec_service._db().session.commit()
+    log.info(f"[Scheduler] email-check purge: deleted={n}")
+    return n
+
+
 def maintenance_jobs() -> list:
-    """[(name, interval_seconds, fn)] — the executive purge only when the feature is on."""
-    from utils.billing_flag import exec_exposure_enabled
+    """[(name, interval_seconds, fn)] — each purge only when its feature is on."""
+    from utils.billing_flag import exec_exposure_enabled, email_check_enabled
     jobs = []
     if exec_exposure_enabled():
         jobs.append(("exec_purge", DAY, run_exec_purge))
+    if email_check_enabled():
+        jobs.append(("email_check_purge", DAY, run_email_check_purge))
     return jobs
 
 

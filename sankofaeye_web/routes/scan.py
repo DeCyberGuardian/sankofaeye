@@ -257,7 +257,14 @@ def dashboard():
     except Exception:
         threat_context = {"active": False}
 
+    email_panel = None
+    if current_app.config.get("EMAIL_CHECK_ENABLED"):
+        from routes.email_check import panel as _email_panel
+        email_panel = _email_panel(current_user)
+    tab = "email" if (email_panel and request.args.get("tab") == "email") else "domain"
+
     return render_template("dashboard.html",
+                           email_panel=email_panel, tab=tab,
                            recent=recent,
                            scans_used=scans_used,
                            scans_limit=scans_limit,

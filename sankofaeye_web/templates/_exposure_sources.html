@@ -1,0 +1,42 @@
+{# Per-source results (executive check and own-address check). Expects: sources,
+   labels, meaning. A source that didn't run is shown as "Not checked: <reason>". #}
+{% for key in ['hudsonrock', 'xposedornot', 'hibp_breaches', 'hibp_pastes'] %}
+{% set s = sources.get(key) %}
+{% if s %}
+<h2 style="font-size:16px;margin:18px 0 6px;">{{ labels[key] }}</h2>
+{% if s.status != 'ok' %}
+<p class="not-checked">Not checked: {{ s.reason or 'not available' }}</p>
+{% elif key == 'hudsonrock' %}
+  {% if s.count %}
+  <p>{{ s.count }} infostealer infection{{ '' if s.count == 1 else 's' }} recorded{% if s.infections %}
+    ({% for i in s.infections %}{{ i.date }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}.</p>
+  <p class="muted">{{ meaning[key] }}</p>
+  {% else %}<p>No infostealer infections found in these records.</p>{% endif %}
+{% elif key == 'xposedornot' %}
+  {% if s.breaches %}
+  <ul>{% for b in s.breaches %}<li><strong>{{ b.name }}</strong>{% if b.date %} ({{ b.date }}){% endif %}{% if b.data_classes %}: {{ b.data_classes | join(', ') }}{% endif %}</li>{% endfor %}</ul>
+  <p class="muted">{{ meaning[key] }}</p>
+  {% else %}<p>No breaches found in XposedOrNot. (This doesn't prove the address was never in one.)</p>{% endif %}
+  <p class="muted" style="font-size:12px;">Breach data: <a href="https://xposedornot.com/">XposedOrNot</a>.</p>
+{% elif key == 'hibp_breaches' %}
+  {% if s.breaches %}
+  <ul>{% for b in s.breaches %}<li><strong>{{ b.name }}</strong>{% if b.date %} ({{ b.date }}){% endif %}{% if b.data_classes %}: {{ b.data_classes | join(', ') }}{% endif %}</li>{% endfor %}</ul>
+  <p class="muted">{{ meaning[key] }}</p>
+  {% else %}<p>No breaches found in Have I Been Pwned. (This doesn't prove the address was never in one.)</p>{% endif %}
+  {% if s.sensitive_count %}
+  <p>{{ s.sensitive_count }} further breach{{ '' if s.sensitive_count == 1 else 'es' }} from
+    {{ 'a sensitive-category site' if s.sensitive_count == 1 else 'sensitive-category sites' }}.
+    Change any password you reused there. (We don't name or keep the site.)</p>
+  {% endif %}
+{% elif key == 'hibp_pastes' %}
+  {% if s.pastes %}
+  <ul>{% for p in s.pastes %}<li>{{ p.source }}{% if p.date %} ({{ p.date }}){% endif %}</li>{% endfor %}</ul>
+  <p class="muted">{{ meaning[key] }}</p>
+  {% else %}<p>No public pastes found.</p>{% endif %}
+{% endif %}
+{% endif %}
+{% endfor %}
+{% if sources.get('hibp_breaches', {}).get('status') == 'ok' %}
+<p class="muted" style="font-size:12px;">Breach and paste data:
+  <a href="https://haveibeenpwned.com/">Have I Been Pwned</a> (CC BY 4.0).</p>
+{% endif %}

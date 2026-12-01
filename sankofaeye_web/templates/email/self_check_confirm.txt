@@ -1,0 +1,20 @@
+{% if kind == 'existing' %}A SankofaEye user ({{ requester }}) asked to check this address again. It was checked
+recently, and addresses can be re-checked once every 7 days, so here is the link to the
+existing results instead:
+{{ url }}
+
+The results are deleted on {{ until }}.
+{% else %}A SankofaEye user ({{ requester }}) asked to check this address in data breach and
+infostealer records.
+
+Open this link and press "Run the check":
+{{ url }}
+
+Nothing is checked until you do. The link works for {{ hours }} hours. The results are
+shown behind the same private link and deleted after 30 days.
+
+If you didn't ask for this, open the link and press "I didn't request this", or simply
+ignore this e-mail. Nothing will be checked.
+{% endif %}
+Privacy notice: {{ privacy_url }}
+{{ operator }}

@@ -23,7 +23,7 @@ from datetime import timedelta
 from functools import wraps
 
 from flask import (Blueprint, render_template, request, redirect, url_for, flash,
-                   abort, session, current_app)
+                   abort, session, current_app, Response)
 from flask_login import login_required, current_user
 
 import exec_service as svc
@@ -33,13 +33,16 @@ from utils import billing_flag
 from utils import exec_crypto
 from utils import exec_exposure as core
 from utils import exec_mailer
+from utils import exec_sources
 
 exec_bp = Blueprint("exec_exposure", __name__)
 
 TOKEN_ENDPOINTS = {"exec_exposure.contact_page", "exec_exposure.status_page",
                    "exec_exposure.consent_page", "exec_exposure.privacy",
                    "exec_exposure.results_page", "exec_exposure.results_withdraw",
-                   "exec_exposure.withdraw_page", "exec_exposure.consent_withdraw"}
+                   "exec_exposure.withdraw_page", "exec_exposure.consent_withdraw",
+                   "exec_exposure.results_pdf", "exec_exposure.results_email_pdf",
+                   "exec_exposure.summary_pdf", "exec_exposure.summary_csv"}
 
 
 @exec_bp.after_request
@@ -818,8 +821,9 @@ def contact_page(token):
                                    "progress (group counts only).")
 
 
-@exec_bp.route("/exec/s/<token>")
-def status_page(token):
+def _status_engagement(token):
+    """The engagement behind a live contact progress link, else None. After the end the
+    link keeps showing the frozen group summary for summary_view_days."""
     m = _m()
     try:
         contact = m.Contact.query.filter_by(
@@ -827,21 +831,28 @@ def status_page(token):
     except core.PepperMissing:
         contact = None
     if not contact or not contact.status_token_expires_at:
-        return _invalid_link()
+        return None
     eng = _db().session.get(m.Engagement, contact.engagement_id)
     if not eng or core.engagement_status(eng) == "revoked":
-        return _invalid_link()
+        return None
     now = core.utcnow()
-    # After the end, the link keeps showing the frozen group summary for a while.
     view_until = contact.status_token_expires_at + timedelta(
         days=billing_flag.exec_check_settings()["summary_view_days"])
     if now >= view_until:
-        return _invalid_link()
+        return None
     if core.engagement_status(eng) == "ended":
         svc.publish_due_summaries(now)
+    return eng
+
+
+@exec_bp.route("/exec/s/<token>")
+def status_page(token):
+    eng = _status_engagement(token)
+    if not eng:
+        return _invalid_link()
     return render_template("exec_contact_status.html", eng=eng, view=svc.company_view(eng.id),
                            counts=svc.counts(eng.id), op=billing_flag.operator_settings(),
-                           ended=core.engagement_status(eng) == "ended")
+                           ended=core.engagement_status(eng) == "ended", token=token)
 
 
 def _invite_for(token):
@@ -917,6 +928,9 @@ SOURCE_MEANING = {
     "hudsonrock": "Infostealer malware copies saved logins from an infected computer. An "
                   "infection means passwords saved on that device should be treated as known "
                   "to criminals.",
+    "xposedornot": "Your address was in a company's data that was leaked. If passwords "
+                   "were included, any password you used there (or reused elsewhere) "
+                   "should be changed.",
     "hibp_breaches": "Your address was in a company's data that was leaked. If passwords "
                      "were included, any password you used there (or reused elsewhere) "
                      "should be changed.",
@@ -945,7 +959,8 @@ def results_page(token):
         meaning=SOURCE_MEANING, tier=core.TIER_LABELS.get(svc.tier_of(c), "Not assessed"),
         partial=c.partial, sharing=bool(con and con.share_tier), checklist=HARDENING_CHECKLIST,
         detail_deleted=not c.results_enc, csrf_token=_csrf_token(), token=token,
-        detail_days=billing_flag.exec_check_settings()["results_detail_days"])
+        detail_days=billing_flag.exec_check_settings()["results_detail_days"],
+        pdf_sends_left=svc.PDF_MAX_SENDS - svc.pdf_send_count(f"check:{c.id}"))
 
 
 def _withdraw_confirm(action_url):
@@ -992,3 +1007,88 @@ def consent_withdraw(token):
     _check_csrf()
     svc.withdraw(inv, "consent_page")
     return _withdrawn_page()
+
+
+
+
+# ── Results PDF + group summary files (in memory; token-gated; no-store) ──
+
+def _attachment(body, mimetype, filename):
+    return Response(body, mimetype=mimetype,
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+def _exec_pdf(c, inv):
+    from reports.email_check_pdf import build_results_pdf
+    results = svc.decrypt_results(c)
+    con = svc.consent_for(inv)
+    checked = results.get("checked_at") or (c.finished_at.strftime("%Y-%m-%d")
+                                            if c.finished_at else "")
+    pdf = build_results_pdf(
+        kind="executive_check", address=exec_crypto.decrypt(inv.email_enc), checked_at=checked,
+        tier_label=core.TIER_LABELS.get(svc.tier_of(c), "Not assessed"), partial=c.partial,
+        sources=results.get("sources") or {}, labels=exec_sources.SOURCE_LABELS,
+        meaning=SOURCE_MEANING, checklist=HARDENING_CHECKLIST,
+        notice_version=(con.notice_version if con else core.NOTICE_VERSION),
+        config=billing_flag._yaml(), detail_deleted=not c.results_enc)
+    return pdf, f"SankofaEye-executive-check-{checked or 'report'}.pdf"
+
+
+@exec_bp.route("/exec/r/<token>/pdf")
+def results_pdf(token):
+    c, inv, eng = svc.check_for_results_token(token)
+    if not c:
+        return _invalid_link()
+    pdf, filename = _exec_pdf(c, inv)
+    audit("results_pdf_downloaded", "executive", f"check:{c.id}", eng.id, "ok")
+    _db().session.commit()
+    return _attachment(pdf, "application/pdf", filename)
+
+
+@exec_bp.route("/exec/r/<token>/email-pdf", methods=["POST"])
+def results_email_pdf(token):
+    """Only ever to this executive's own (invited, consenting) address."""
+    c, inv, eng = svc.check_for_results_token(token)
+    if not c:
+        return _invalid_link()
+    _check_csrf()
+    pdf, filename = _exec_pdf(c, inv)
+    ok, msg = svc.email_results_pdf(
+        recipient=exec_crypto.decrypt(inv.email_enc), email_hmac=inv.email_hmac, pdf=pdf,
+        filename=filename, ref=f"check:{c.id}", eng_id=eng.id,
+        results_url=exec_mailer.link(f"/exec/r/{token}"))
+    return render_template("exec_token_done.html", title="E-mailed" if ok else "Not sent",
+                           message=msg)
+
+
+def _published_summary(token):
+    eng = _status_engagement(token)
+    if not eng:
+        return None, None
+    view = svc.company_view(eng.id)
+    return (eng, view) if view.get("summary") else (None, None)
+
+
+@exec_bp.route("/exec/s/<token>/summary.pdf")
+def summary_pdf(token):
+    eng, view = _published_summary(token)
+    if not eng:
+        return _invalid_link()
+    from reports.email_check_pdf import build_summary_pdf
+    day = view["summary"]["published_at"].strftime("%Y-%m-%d")
+    audit("summary_downloaded", "company", "contact", eng.id, "pdf")
+    _db().session.commit()
+    return _attachment(build_summary_pdf(view, eng, billing_flag._yaml()), "application/pdf",
+                       f"SankofaEye-group-summary-{day}.pdf")
+
+
+@exec_bp.route("/exec/s/<token>/summary.csv")
+def summary_csv(token):
+    eng, view = _published_summary(token)
+    if not eng:
+        return _invalid_link()
+    from reports.email_check_pdf import summary_csv as _csv
+    day = view["summary"]["published_at"].strftime("%Y-%m-%d")
+    audit("summary_downloaded", "company", "contact", eng.id, "csv")
+    _db().session.commit()
+    return _attachment(_csv(view, eng), "text/csv", f"SankofaEye-group-summary-{day}.csv")

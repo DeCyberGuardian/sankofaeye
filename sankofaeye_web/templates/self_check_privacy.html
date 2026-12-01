@@ -1,0 +1,31 @@
+{% extends "exec_token_base.html" %}
+{% block title %}Privacy notice: email check{% endblock %}
+{% block content %}
+{# ⚖ LEGAL REVIEW: draft wording, version {{ version }} (SELF_NOTICE_VERSION). #}
+<h1>Email check: privacy notice</h1>
+<p><strong>{{ op.name }}</strong> runs this check. It looks up <strong>one e-mail address</strong>
+  in known data breaches and infostealer malware records, and <strong>only after the owner of
+  that mailbox</strong> opens the link we send there and presses "Run the check".</p>
+
+<p><strong>What is sent where:</strong> only the address being checked, to Hudson Rock
+  (infostealer records, Israel), XposedOrNot (breach records) and, when enabled, Have I Been
+  Pwned (breach and paste records, Australia).</p>
+
+<p><strong>What we keep:</strong> breach names, dates and data categories, and infostealer
+  infection counts and dates. Never passwords, cookies, device details or IP addresses, even
+  if a source returns them. For sensitive-category breaches we keep only a count. Results are
+  encrypted.</p>
+
+<p><strong>Who sees the results:</strong> only whoever holds the private link sent to that
+  mailbox. The person who asked for the check does not see them, unless they are the owner.
+  If you didn't ask, press "I didn't request this" and nothing is checked.</p>
+
+<p><strong>How long:</strong> unused links expire after 24 hours; results are deleted after
+  30 days, or straight away if you press "Delete". An address can be checked once every 7 days.</p>
+
+<p><strong>Your rights:</strong> ask what we hold or ask us to delete it at
+  <strong>{{ op.privacy_contact }}</strong>. You can also complain to the Data Protection
+  Commission of Ghana.</p>
+
+<p class="muted">Notice version {{ version }}. Draft for legal review.</p>
+{% endblock %}

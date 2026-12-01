@@ -287,3 +287,38 @@ and verified on 2026-12-01.
 
 **Logging:** source errors go through `redact()` (addresses, tokens, IPs and the key
 removed), and any embedded response body is cut off before storage or logging.
+
+## XposedOrNot (executive check only; added 2026-12-01)
+
+Used only in the consented executive check, **not** in the domain scan: harvested staff
+addresses have no consent and are never sent to it.
+
+| | XposedOrNot breach analytics |
+|---|---|
+| Endpoint | `https://api.xposedornot.com/v1/breach-analytics?email=<address>`. One call gives names, years and categories. The simpler `/v1/check-email/{email}` returns names only, as `{"breaches": [["A","B"]]}` |
+| API key | None (free API). Paid plans (xonAPI+, from $9/month) use an `x-api-key` header |
+| Enabled by | `exec_exposure.checks.xposedornot_enabled` (default true) |
+| Returned | `ExposedBreaches.breaches_details[]` (breach, xposed_date (year), xposed_data (`;`-separated categories), details, domain, industry, logo, password_risk, references, searchable, verified, xposed_records), plus `BreachesSummary`, `BreachMetrics`, `PastesSummary` and `ExposedPastes`. **No leaked values**: only categories and a password-risk label |
+| **Kept** | Breach name, year, data categories |
+| **Dropped unread** | details, domain, industry, logo, references, record counts, password-risk labels, metrics, pastes |
+| Not found | HTTP 200 with null fields, or `{"Error":"Not found"}` (the docs don't say whether that comes as 404). Both are handled as "none found" ("not proof") |
+| Rate limit (free, per IP) | 2 requests per second across all endpoints; breach-analytics and check-email each 25 an hour and 100 a day; 429 when exceeded. We pace at most 1 per second (`xposedornot_requests_per_minute`, capped at 60). A 429 makes the check failed and retryable |
+| Caching | Responses are cached at Cloudflare for about 8 days, so results can lag |
+| Privacy | "processed in memory and never logged in any identifiable form". No retention period is stated. Hosted on Google Cloud (region not stated), with Cloudflare in front |
+
+**Terms (https://xposedornot.com/terms, ⚖ legal review):**
+- **Commercial use requires a licensing agreement** (§4). The free API is meant for
+  "personal and low-volume use".
+- `exec_exposure.checks.xposedornot_license_confirmed` stays `false` until a licence or paid
+  plan is in place. Admin and `check_setup.py` show "test use only".
+- **Attribution is required** wherever the data is shown (§5); no exact wording is given. The
+  results page shows "Breach data: XposedOrNot" with a link.
+- No reselling, redistribution, sublicensing or bulk scraping without written permission,
+  and no getting around the rate limits.
+- The data is claimed as XposedOrNot's IP, with no open data licence. You indemnify them for
+  apps built on it (§11).
+
+**Daily budget:** `source_budgets.daily.xposedornot: 90`, which leaves headroom under the
+free limit of about 100 a day per IP. It is shared by the executive check and the
+own-address e-mail check (both count as manual). When it is reached, the source shows
+"Not checked: daily budget reached" (never clean), and the check completes as partial.

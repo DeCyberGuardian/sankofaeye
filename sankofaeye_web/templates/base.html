@@ -273,6 +273,9 @@
     {% endif %}
     <li><a href="{{ url_for('tracker.alert_settings') }}">🔔 Alerts</a></li>
     <li><a href="{{ url_for('scan.monitoring') }}">Monitoring</a></li>
+    {% if config.EMAIL_CHECK_ENABLED %}
+    <li><a href="{{ url_for('scan.dashboard', tab='email') }}">Email check</a></li>
+    {% endif %}
     {% if config.EXEC_EXPOSURE_ENABLED %}
     <li><a href="{{ url_for('exec_exposure.engagement') }}">Executive check</a></li>
     {% endif %}

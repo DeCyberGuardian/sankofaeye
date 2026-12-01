@@ -87,6 +87,15 @@ def exec_exposure_enabled() -> bool:
     return bool(_yaml().get("exec_exposure_enabled", False))
 
 
+def email_check_enabled() -> bool:
+    """Own-address e-mail check switch (independent of exec_exposure_enabled).
+    Default off; env EMAIL_CHECK_ENABLED overrides config email_check_enabled."""
+    env = _env_bool("EMAIL_CHECK_ENABLED")
+    if env is not None:
+        return env
+    return bool(_yaml().get("email_check_enabled", False))
+
+
 def operator_settings() -> dict:
     """
     {"name", "privacy_contact", "sales_contact"}. Env OPERATOR_NAME /
@@ -140,6 +149,10 @@ def exec_check_settings() -> dict:
             "hudsonrock_requests_per_minute": num("hudsonrock_requests_per_minute", 10, 1),
             "hibp_enabled": flag("hibp_enabled", False),
             "hibp_requests_per_minute": num("hibp_requests_per_minute", 10, 1),
+            "xposedornot_enabled": flag("xposedornot_enabled", True),
+            "xposedornot_license_confirmed": flag("xposedornot_license_confirmed", False),
+            "xposedornot_requests_per_minute": min(60, num("xposedornot_requests_per_minute",
+                                                           60, 1)),   # never above 1/second
             "aggregate_min": num("aggregate_min", 3, 3),           # never below 3
             "results_detail_days": num("results_detail_days", 30, 1),
             "stuck_check_minutes": num("stuck_check_minutes", 10, 1),

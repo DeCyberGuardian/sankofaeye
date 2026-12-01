@@ -43,6 +43,18 @@ BREACHES = [
     {"Name": "AdultSiteX", "Title": "AdultSiteX", "BreachDate": "2025-02-01",
      "DataClasses": ["Passwords"], "IsSensitive": True},
 ]
+XON_NONE = {"ExposedBreaches": None, "BreachesSummary": {"site": ""}, "BreachMetrics": None,
+            "PastesSummary": {"cnt": 0}, "ExposedPastes": None}
+XON_FOUND = {
+    "ExposedBreaches": {"breaches_details": [
+        {"breach": "LinkedIn", "xposed_date": "2021", "xposed_data": "Email addresses;Passwords",
+         "details": "XON-SECRET-DETAILS", "domain": "linkedin.com", "industry": "Tech",
+         "logo": "https://xon-logo.example/l.png", "password_risk": "plaintext",
+         "references": "https://ref.example/x", "searchable": "Yes", "verified": "Yes",
+         "xposed_records": 999},
+        {"breach": "OldForum", "xposed_date": "2014", "xposed_data": "Usernames"}]},
+    "BreachMetrics": {"passwords_strength": [{"PlainText": 1}], "risk": [{"risk_score": 9}]},
+    "ExposedPastes": {"pastes": [{"id": "XON-PASTE"}]}}
 PASTES = [{"Source": "Pastebin", "Id": "PASTE-ID-1", "Title": "PASTE-TITLE",
            "Date": "2024-05-01T00:00:00Z", "EmailCount": 1000}]
 
@@ -60,7 +72,9 @@ def cfg(monkeypatch):
     """Check settings for tests (no real config); returns a dict you can tweak."""
     s = {"hudsonrock_enabled": True, "hudsonrock_permission_confirmed": False,
          "hudsonrock_requests_per_minute": 60000, "hibp_enabled": False,
-         "hibp_requests_per_minute": 60000, "aggregate_min": 3, "results_detail_days": 30,
+         "hibp_requests_per_minute": 60000, "xposedornot_enabled": True,
+         "xposedornot_license_confirmed": False, "xposedornot_requests_per_minute": 60,
+         "aggregate_min": 3, "results_detail_days": 30,
          "stuck_check_minutes": 10, "summary_view_days": 30}
     monkeypatch.setattr(billing_flag, "exec_check_settings", lambda: dict(s))
     return s
@@ -70,7 +84,7 @@ def cfg(monkeypatch):
 def sources(monkeypatch):
     """Route mocked HTTP: per-address Hudson Rock data, HIBP breaches/pastes."""
     state = {"hr": {}, "hr_default": HR_CLEAN, "breaches": BREACHES, "pastes": PASTES,
-             "calls": [], "hibp_code": 200, "hr_code": 200}
+             "calls": [], "hibp_code": 200, "hr_code": 200, "xon": {}, "xon_code": 200}
 
     def fake_get(url, headers=None, params=None):
         state["calls"].append(url)
@@ -78,6 +92,10 @@ def sources(monkeypatch):
             if state["hr_code"] != 200:
                 return Resp(state["hr_code"])
             return Resp(200, state["hr"].get(params["email"], state["hr_default"]))
+        if url == exec_sources.XON_URL:
+            if state["xon_code"] != 200:
+                return Resp(state["xon_code"], {"Error": "Not found"})
+            return Resp(200, state["xon"].get(params["email"], XON_NONE))
         if "/breachedaccount/" in url:
             return Resp(state["hibp_code"], state["breaches"])
         if "/pasteaccount/" in url:
@@ -135,7 +153,7 @@ def test_consent_runs_one_check_and_emails_results_without_findings(m, outbox, m
     _decide(client_for, _invite_tokens(outbox)[EXECS[0]], "yes")
     [c] = m.Check.query.all()
     assert c.status == "done" and c.attempts == 1
-    assert sources["calls"] == [exec_sources.HR_URL]                  # HIBP disabled
+    assert sources["calls"] == [exec_sources.HR_URL, exec_sources.XON_URL]   # HIBP off
     assert svc.counts(_eng(m).id)["completed"] == 1
     [msg] = [x for x in outbox.msgs if x["Subject"] == svc.RESULTS_SUBJECT]
     body = text(msg)
@@ -222,7 +240,7 @@ def test_transient_failure_marks_check_failed_then_retry(m, outbox, make_user, c
 
 
 @pytest.mark.parametrize("setup,expected", [
-    ("disabled", "Not checked: HIBP not enabled for executive checks"),
+    ("disabled", "Not checked: HIBP not enabled"),
     ("no_key", "Not checked: HIBP key not set"),
     ("rejected", "Not checked: HIBP key rejected"),
 ])
@@ -241,7 +259,8 @@ def test_skipped_hibp_shown_as_not_checked_never_clean(m, outbox, make_user, cli
     assert c.status == "done" and c.partial is True
     html = client_for(None).get(f"/exec/r/{_results_link(outbox, EXECS[0])}").get_data(as_text=True)
     assert html.count(expected) == 2                                  # breaches + pastes
-    assert "No breaches found" not in html and "No public pastes found" not in html
+    assert "No breaches found in Have I Been Pwned" not in html
+    assert "No public pastes found" not in html
 
 
 def test_nothing_checked_is_not_assessed_not_low(cfg):
@@ -531,12 +550,13 @@ def test_purge_expired(m, outbox, make_user, client_for, cfg, sources):
     assert m.Check.query.count() == 0 and out["summaries"] == 1
     assert all(i.email_enc == "" for i in m.Invite.query)
     run = m.Audit.query.filter_by(event="purge_run").order_by(m.Audit.id.desc()).first()
-    assert run and re.fullmatch(r"(summaries|details|engagements|tokens)=\d+( (summaries|"
-                                r"details|engagements|tokens)=\d+)*", run.detail)
+    keys = r"(summaries|details|engagements|tokens|self_checks)"
+    assert run and re.fullmatch(rf"{keys}=\d+( {keys}=\d+)*", run.detail)   # counts only
 
 
 def test_purge_job_registered_only_when_enabled(monkeypatch):
     import scheduler.scan_scheduler as ss
+    monkeypatch.setattr(billing_flag, "email_check_enabled", lambda: False)   # separate job
     monkeypatch.setattr(billing_flag, "exec_exposure_enabled", lambda: False)
     assert ss.maintenance_jobs() == []
     monkeypatch.setattr(billing_flag, "exec_exposure_enabled", lambda: True)
@@ -609,3 +629,120 @@ def test_real_background_checker_thread(app, m, outbox, make_user, client_for, c
     c = m.Check.query.one()
     assert c.status == "done", f"status={c.status} error={c.last_error}"
     assert [x for x in outbox.msgs if x["Subject"] == svc.RESULTS_SUBJECT]
+
+
+# ── XposedOrNot ───────────────────────────────────────────────
+
+XON_FORBIDDEN = ("XON-SECRET-DETAILS", "linkedin.com", "xon-logo", "plaintext", "ref.example",
+                 "999", "XON-PASTE", "risk_score")
+
+
+def test_xposedornot_minimised_with_attribution(m, outbox, make_user, client_for, cfg, sources):
+    sources["xon"][EXECS[0]] = XON_FOUND
+    _setup_confirmed(m, outbox, make_user, client_for)
+    _decide(client_for, _invite_tokens(outbox)[EXECS[0]], "yes")
+    stored = svc.decrypt_results(m.Check.query.one())
+    assert stored["sources"]["xposedornot"] == {"status": "ok", "reason": "", "breaches": [
+        {"name": "LinkedIn", "date": "2021", "data_classes": ["Email addresses", "Passwords"]},
+        {"name": "OldForum", "date": "2014", "data_classes": ["Usernames"]}]}
+    raw = json.dumps(stored)
+    html = client_for(None).get(f"/exec/r/{_results_link(outbox, EXECS[0])}").get_data(as_text=True)
+    for leak in XON_FORBIDDEN:
+        assert leak not in raw and leak not in html, leak
+    assert "LinkedIn" in html and 'Breach data: <a href="https://xposedornot.com/">XposedOrNot</a>' in html
+
+
+@pytest.mark.parametrize("code,status,text_on_page", [
+    (404, "ok", "No breaches found in XposedOrNot"),
+    (429, "failed", None),
+    (500, "failed", None),
+])
+def test_xposedornot_statuses(m, outbox, make_user, client_for, cfg, sources, code, status,
+                              text_on_page):
+    sources["xon_code"] = code
+    _setup_confirmed(m, outbox, make_user, client_for)
+    _decide(client_for, _invite_tokens(outbox)[EXECS[0]], "yes")
+    c = m.Check.query.one()
+    if status == "failed":                       # transient: retryable, never shown clean
+        assert c.status == "failed" and "XposedOrNot" in c.last_error
+        assert not [x for x in outbox.msgs if x["Subject"] == svc.RESULTS_SUBJECT]
+    else:
+        html = client_for(None).get(f"/exec/r/{_results_link(outbox, EXECS[0])}").get_data(as_text=True)
+        assert text_on_page in html
+
+
+def test_xposedornot_disabled_is_not_checked(m, outbox, make_user, client_for, cfg, sources):
+    cfg["xposedornot_enabled"] = False
+    _setup_confirmed(m, outbox, make_user, client_for)
+    _decide(client_for, _invite_tokens(outbox)[EXECS[0]], "yes")
+    assert exec_sources.XON_URL not in sources["calls"]
+    html = client_for(None).get(f"/exec/r/{_results_link(outbox, EXECS[0])}").get_data(as_text=True)
+    assert "Not checked: XposedOrNot not enabled" in html
+    assert "No breaches found in XposedOrNot" not in html
+
+
+def test_xposedornot_errors_redacted(cfg, monkeypatch):
+    def boom(url, headers=None, params=None):
+        raise ValueError("fail for ama.ceo@bog.gov.gh at 41.66.12.34 "
+                         'body: {"breaches": [["SecretBreach"]]}')
+    monkeypatch.setattr(exec_sources, "_get", boom)
+    r = exec_sources.check_xposedornot("ama.ceo@bog.gov.gh", billing_flag.exec_check_settings())
+    assert r["status"] == "failed"
+    for leak in ("ama.ceo", "41.66.12.34", "SecretBreach"):
+        assert leak not in r["reason"]
+
+
+def test_xposedornot_year_only_date_and_tier():
+    # year-only dates are read as 31 Dec of that year (never older than they might be)
+    r = {"sources": {"xposedornot": {"status": "ok", "breaches": [
+        {"name": "X", "date": "2026", "data_classes": ["Passwords"]}]}}}
+    assert core.assess_tier(r, TODAY)[0] == core.TIER_HIGH
+    r["sources"]["xposedornot"]["breaches"][0]["date"] = "2024"
+    assert core.assess_tier(r, TODAY)[0] == core.TIER_MEDIUM
+
+
+def test_xposedornot_rate_never_above_one_per_second(monkeypatch):
+    monkeypatch.setattr(billing_flag, "_yaml", lambda: {"exec_exposure": {"checks": {
+        "xposedornot_requests_per_minute": 500}}})
+    assert billing_flag.exec_check_settings()["xposedornot_requests_per_minute"] == 60
+    slept = []
+    lim = exec_sources._Limiter()
+    lim.wait("xon", 60, slept.append)
+    lim.wait("xon", 60, slept.append)
+    assert slept and 0.9 < slept[0] <= 1.0
+
+
+def test_xposedornot_licence_warning(m, make_user, client_for, cfg):
+    adm = _admin(make_user, client_for)
+    assert "XposedOrNot commercial licence pending" in adm.get("/admin/engagements").get_data(as_text=True)
+    cfg["xposedornot_license_confirmed"] = True
+    assert "XposedOrNot commercial licence pending" not in \
+        adm.get("/admin/engagements").get_data(as_text=True)
+
+
+def test_xposedornot_daily_budget_shared_and_not_checked(m, outbox, make_user, client_for, cfg,
+                                                         sources, monkeypatch, tmp_path):
+    from utils import source_budget
+    monkeypatch.setenv("SOURCE_BUDGET_DB", str(tmp_path / "budget.db"))
+    monkeypatch.setattr(source_budget, "settings", lambda: {
+        "daily": {"xposedornot": 2}, "scheduled_max_fraction": 0.5})
+    assert source_budget.try_consume("xposedornot", "manual")    # used elsewhere (shared)
+    _setup_confirmed(m, outbox, make_user, client_for)
+    toks = _invite_tokens(outbox)
+    _decide(client_for, toks[EXECS[0]], "yes")                   # uses the last unit
+    _decide(client_for, toks[EXECS[1]], "yes")                   # budget reached
+    assert sources["calls"].count(exec_sources.XON_URL) == 1
+    assert source_budget.used_today("xposedornot") == 2
+    html = client_for(None).get(f"/exec/r/{_results_link(outbox, EXECS[1])}").get_data(as_text=True)
+    assert "Not checked: daily budget reached" in html
+    assert "No breaches found in XposedOrNot" not in html
+    c = [c for c in m.Check.query if c.partial]
+    assert c and all(x.status == "done" for x in c)
+
+
+def test_config_xposedornot_budget_is_90():
+    import yaml, os
+    with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                           "config.yaml")) as f:
+        cfg = yaml.safe_load(f)
+    assert cfg["source_budgets"]["daily"]["xposedornot"] == 90

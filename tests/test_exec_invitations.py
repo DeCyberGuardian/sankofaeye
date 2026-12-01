@@ -44,7 +44,7 @@ def m(app, db, monkeypatch):
     app.config["EXEC_SEND_INLINE"] = True
 
     def wipe():
-        for model in (models.Check, models.WithdrawToken, models.GroupSummary,
+        for model in (models.SelfCheck, models.Check, models.WithdrawToken, models.GroupSummary,
                       models.Consent, models.EmailLog, models.AdminAlert, models.Invite,
                       models.ContactRequest, models.Contact, models.Flow, models.Member,
                       models.DomainVerification, models.RedeemAttempt, models.Audit,

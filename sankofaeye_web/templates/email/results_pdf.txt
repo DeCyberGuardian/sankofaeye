@@ -1,0 +1,8 @@
+Your SankofaEye security report is attached as a PDF.
+
+It contains personal security information about this e-mail address. Please don't
+forward it or store it where others can read it.
+
+You can view or delete your results here: {{ results_url }}
+
+{{ operator }}

@@ -353,6 +353,12 @@ if app.config["EXEC_EXPOSURE_ENABLED"]:
     from routes.exec_exposure import exec_bp
     app.register_blueprint(exec_bp)
 
+# Own-address e-mail check: its own switch, independent of the executive check.
+app.config["EMAIL_CHECK_ENABLED"] = _bf.email_check_enabled()
+if app.config["EMAIL_CHECK_ENABLED"]:
+    from routes.email_check import email_check_bp
+    app.register_blueprint(email_check_bp)
+
 # Create any missing tables (e.g. ai_query_log) — existing tables are untouched.
 # No user is ever created here: accounts come from scripts/create_admin.py.
 with app.app_context():

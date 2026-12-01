@@ -1,0 +1,56 @@
+{% extends "exec_token_base.html" %}
+{% block title %}Your email check{% endblock %}
+{% block content %}
+<h1>Email check: {{ email }}</h1>
+{% if row.status == 'pending' %}
+<p>A SankofaEye user (<strong class="requester">{{ requester }}</strong>) asked to check this
+  address in data breach and infostealer records. Nothing has been checked. If you press the
+  button, only this address is sent to the services that do the lookup, and the results are
+  shown only here, behind this private link.</p>
+<form method="POST">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="actions">
+    <button type="submit" name="action" value="run" class="btn btn-primary">Run the check</button>
+    <button type="submit" name="action" value="not_me" class="btn btn-secondary">I didn't request this</button>
+  </div>
+</form>
+{% elif row.status in ('queued', 'running') %}
+<p>Checking now. Refresh this page in a minute.</p>
+{% elif row.status == 'failed' %}
+<p class="not-checked">The check could not finish (a source was temporarily unavailable).
+  Nothing is shown until every source has answered or is reported as not checked.</p>
+{% if can_retry %}
+<form method="POST">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="action" value="retry">
+  <div class="actions"><button type="submit" class="btn btn-primary">Try again</button></div>
+</form>
+{% endif %}
+{% else %}
+<p>Your risk level: <strong class="tier">{{ tier }}</strong>{% if row.partial %}
+  <span class="muted">(based only on the sources that could be checked; see below)</span>{% endif %}</p>
+{% include "_exposure_sources.html" %}
+<h2 style="font-size:16px;margin:18px 0 6px;">What to do now</h2>
+<ul class="checklist">{% for item in checklist %}<li>{{ item }}</li>{% endfor %}</ul>
+<h2 style="font-size:16px;margin:18px 0 6px;">Keep a copy</h2>
+<div class="actions">
+  <a class="btn btn-secondary" href="{{ url_for('email_check.results_pdf', token=token) }}">Download PDF</a>
+  {% if pdf_sends_left > 0 %}
+  <form method="POST" action="{{ url_for('email_check.email_pdf', token=token) }}" style="display:inline;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="btn btn-secondary">Email me the PDF</button>
+  </form>
+  {% endif %}
+</div>
+<p class="muted" style="font-size:12px;">The PDF contains personal security information. It is e-mailed only to {{ email }}, the address that was checked{% if pdf_sends_left > 0 %} (up to {{ pdf_sends_left }} more time{{ '' if pdf_sends_left == 1 else 's' }}){% endif %}.</p>
+<p class="muted">This link works until {{ row.expires_at.strftime('%d %B %Y') }}; then the results are deleted.</p>
+{% endif %}
+{% if row.status != 'pending' %}
+<form method="POST" style="margin-top:16px;">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="action" value="delete">
+  <button type="submit" class="btn btn-danger">Delete this check and its results now</button>
+</form>
+{% endif %}
+<p class="muted" style="font-size:12px;margin-top:16px;"><a href="{{ url_for('email_check.privacy') }}">Privacy notice</a> (version {{ notice_version }})</p>
+{% endblock %}

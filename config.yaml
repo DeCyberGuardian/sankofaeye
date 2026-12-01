@@ -163,24 +163,32 @@ beta_daily_ai_query_limit: 5      # Aegis-INT AI queries per account per UTC day
 # Features: domain_scan, pdf_report, exec_onepager, alerts, lookalike_domains,
 #           api, monitoring, exec_email_check, name_watch, siem_export
 # Optional per plan: api_rate_per_hour, monitoring_interval_days (default 7).
+# email_checks_per_period / email_check_period_days: own-address e-mail checks that
+# actually run, per rolling period (requires email_check_enabled).
 plans:
   free:
     name: "Free"
     price_text: ""
     daily_scan_limit: 3
     api_rate_per_hour: 10
+    email_checks_per_period: 1
+    email_check_period_days: 7
     features: [domain_scan, pdf_report]
   basic:
     name: "Basic"
     price_text: ""
     daily_scan_limit: 10
     api_rate_per_hour: 60
+    email_checks_per_period: 3
+    email_check_period_days: 1
     features: [domain_scan, pdf_report, exec_onepager, alerts]
   professional:
     name: "Professional"
     price_text: ""
     daily_scan_limit: 25
     api_rate_per_hour: 300
+    email_checks_per_period: 10
+    email_check_period_days: 1
     features: [domain_scan, pdf_report, exec_onepager, alerts,
                lookalike_domains, api, monitoring]
   enterprise:
@@ -188,6 +196,8 @@ plans:
     price_text: ""
     daily_scan_limit: 200
     api_rate_per_hour: 3000
+    email_checks_per_period: 25
+    email_check_period_days: 1
     features: [domain_scan, pdf_report, exec_onepager, alerts,
                lookalike_domains, api, monitoring,
                exec_email_check, name_watch, siem_export]
@@ -208,6 +218,7 @@ source_budgets:
     hunter: 1
     virustotal: 400
     otx: 1000
+    xposedornot: 90       # shared by executive checks and email checks; headroom under its ~100/day free limit
 
 # ── Domain controls / audit ─────────────────────────────────
 domain_daily_scan_limit: 3        # max scans of one domain per UTC day across all non-admin users
@@ -218,6 +229,13 @@ audit_retention_days: 365         # scan_audit rows older than this are removed 
 # env EXEC_EXPOSURE_ENABLED overrides. Codes are hashed with env EXEC_HMAC_PEPPER
 # (required to issue codes).
 exec_exposure_enabled: false
+
+# ── Own-address e-mail check ("Email check" tab on the dashboard) ──
+# Independent switch (env EMAIL_CHECK_ENABLED overrides). Uses the same sources and
+# rules as the executive check (exec_exposure.checks, source_budgets) and needs env
+# EXEC_HMAC_PEPPER, EXEC_DATA_KEY, PUBLIC_BASE_URL, SMTP_* and the operator values.
+# Per-plan limits: plans.*.email_checks_per_period / email_check_period_days.
+email_check_enabled: false
 # The legal entity operating the service (data controller) and its privacy contact.
 # Both must be filled in — and confirmed by legal review — before the company flow
 # opens; while either is empty, companies see a "not available yet" message.
@@ -243,6 +261,9 @@ exec_exposure:
     hudsonrock_requests_per_minute: 10       # no published limit: stay conservative
     hibp_enabled: false                      # HIBP breach + paste lookups (needs HIBP_API_KEY)
     hibp_requests_per_minute: 10             # match the key's plan (Core 1 = 10)
+    xposedornot_enabled: true                # XposedOrNot breach lookup (no key)
+    xposedornot_license_confirmed: false     # set true once a commercial licence / paid plan is in place
+    xposedornot_requests_per_minute: 60      # their free API: 1 request per second
     aggregate_min: 3                         # group summary needs at least this many (never below 3)
     results_detail_days: 30                  # detailed results deleted after this; tier kept until the end
     stuck_check_minutes: 10                  # "running" longer than this → failed (admin retries)

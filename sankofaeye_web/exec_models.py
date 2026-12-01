@@ -224,7 +224,32 @@ def define_models(db):
         finished_count = db.Column(db.Integer, nullable=False, default=0)
         partial        = db.Column(db.Boolean, nullable=False, default=False)
 
+    class SelfEmailCheck(db.Model):
+        """A logged-in user's check of ONE of their own addresses (account e-mail or
+        confirmed alert address). Nothing is looked up until the link sent to that
+        mailbox is used (proves control + consent). Same sources and minimisation as the
+        executive check; results encrypted; deleted after 30 days.
+        pending → queued → running → done | failed"""
+        __tablename__ = "user_email_checks"
+        id           = db.Column(db.Integer, primary_key=True)
+        user_id      = db.Column(db.Integer, nullable=False, index=True)
+        email_hmac   = db.Column(db.String(64), nullable=False)
+        email_enc    = db.Column(db.Text, nullable=False)
+        status       = db.Column(db.String(12), nullable=False, index=True)
+        token_hmac   = db.Column(db.String(64), nullable=False, unique=True)
+        expires_at   = db.Column(db.DateTime, nullable=False)   # 24 h to confirm; 30 days after
+        created_at   = db.Column(db.DateTime, nullable=False)
+        confirmed_at = db.Column(db.DateTime, nullable=True)
+        started_at   = db.Column(db.DateTime, nullable=True)
+        finished_at  = db.Column(db.DateTime, nullable=True)
+        attempts     = db.Column(db.Integer, nullable=False, default=0)
+        last_error   = db.Column(db.String(240), nullable=True)   # redacted
+        results_enc  = db.Column(db.Text, nullable=True)
+        tier_enc     = db.Column(db.Text, nullable=True)
+        partial      = db.Column(db.Boolean, nullable=False, default=False)
+
     return types.SimpleNamespace(
+        SelfCheck=SelfEmailCheck,
         Engagement=ExecEngagement, Member=ExecEngagementMember,
         DomainVerification=ExecDomainVerification, RedeemAttempt=ExecRedeemAttempt,
         Audit=ExecExposureAudit,

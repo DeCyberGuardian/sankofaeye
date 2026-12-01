@@ -5,6 +5,11 @@ Executive exposure check — Phase D3 sources (one consented work address).
       GET https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-email?email=
     ⚠ Hudson Rock's ToS has no clause for the free tools; written permission is
     needed before production (config hudsonrock_permission_confirmed).
+  * XposedOrNot breach analytics (exec_exposure.checks.xposedornot_enabled), no key:
+      GET https://api.xposedornot.com/v1/breach-analytics?email=
+    Kept: breach name, year, data categories (it never returns leaked values).
+    ⚠ Free API is for personal/low-volume use; commercial use needs a licence
+    (config xposedornot_license_confirmed). Attribution required (results page).
   * Have I Been Pwned v3 (only if exec_exposure.checks.hibp_enabled and HIBP_API_KEY):
       GET /api/v3/breachedaccount/{email}?truncateResponse=false
       GET /api/v3/pasteaccount/{email}
@@ -33,6 +38,7 @@ from utils import exec_exposure as core
 
 HR_URL = "https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-email"
 HIBP_BASE = "https://haveibeenpwned.com/api/v3"
+XON_URL = "https://api.xposedornot.com/v1/breach-analytics"
 USER_AGENT = "SankofaEye-ExecutiveExposureCheck/1.0"
 TIMEOUT = 20
 RETRY_AFTER_DEFAULT = 6        # edge 429s may omit Retry-After
@@ -69,8 +75,11 @@ LIMITER = _Limiter()
 
 
 def _day(value):
+    """'YYYY-MM-DD', or 'YYYY' when a source gives only the year (XposedOrNot)."""
     v = str(value or "").strip()
-    return v[:10] if _DATE.match(v) else None
+    if _DATE.match(v):
+        return v[:10]
+    return v if re.fullmatch(r"(19|20)\d{2}", v) else None
 
 
 def _safe_error(exc, secrets=()) -> str:
@@ -117,6 +126,26 @@ def minimise_breaches(items) -> dict:
     return {"breaches": kept, "sensitive_count": sensitive}
 
 
+def minimise_xposedornot(data) -> dict:
+    """Keep breach name, year and data categories (never values). Everything else in the
+    breach-analytics response (details, domain, logo, references, record counts,
+    password-risk labels, metrics, pastes) is dropped unread."""
+    exposed = (data or {}).get("ExposedBreaches") if isinstance(data, dict) else None
+    details = (exposed or {}).get("breaches_details") if isinstance(exposed, dict) else None
+    kept = []
+    for d in details if isinstance(details, list) else []:
+        if not isinstance(d, dict) or not d.get("breach"):
+            continue
+        kept.append({
+            "name": str(d.get("breach"))[:100],
+            "date": _day(d.get("xposed_date")),
+            "data_classes": [c.strip()[:60] for c in str(d.get("xposed_data") or "").split(";")
+                             if c.strip()][:30],
+        })
+    kept.sort(key=lambda x: x["date"] or "", reverse=True)
+    return {"breaches": kept}
+
+
 def minimise_pastes(items) -> dict:
     """Keep the paste source and date only."""
     kept = []
@@ -136,7 +165,7 @@ def _http_failure(resp) -> str:
 
 def check_hudsonrock(email, settings, sleep=None) -> dict:
     if not settings["hudsonrock_enabled"]:
-        return _not_checked("Hudson Rock not enabled for executive checks")
+        return _not_checked("Hudson Rock not enabled")
     LIMITER.wait("hudsonrock", settings["hudsonrock_requests_per_minute"], sleep)
     try:
         resp = _get(HR_URL, headers={"User-Agent": USER_AGENT}, params={"email": email})
@@ -151,6 +180,34 @@ def check_hudsonrock(email, settings, sleep=None) -> dict:
     except ValueError:
         return _failed("Hudson Rock unexpected response")
     return {"status": "ok", "reason": "", **minimise_hudsonrock(data)}
+
+
+def check_xposedornot(email, settings, sleep=None) -> dict:
+    """XposedOrNot breach-analytics (no key). Free API: 2 req/s, 25/hour, 100/day per IP;
+    we pace at most 1/second. 429 → failed (retryable), never clean."""
+    if not settings["xposedornot_enabled"]:
+        return _not_checked("XposedOrNot not enabled")
+    # Shared daily budget (config source_budgets.daily.xposedornot), counted in the same
+    # store as the scan pipeline's budgets; consented checks count as "manual".
+    from utils import source_budget
+    if not source_budget.try_consume("xposedornot", "manual"):
+        return _not_checked("daily budget reached")
+    LIMITER.wait("xposedornot", settings["xposedornot_requests_per_minute"], sleep)
+    try:
+        resp = _get(XON_URL, headers={"User-Agent": USER_AGENT}, params={"email": email})
+    except requests.Timeout:
+        return _failed("XposedOrNot timed out")
+    except Exception as e:
+        return _failed("XposedOrNot " + _safe_error(e, (email,)))
+    if resp.status_code == 404:                        # not found (docs: {"Error":"Not found"})
+        return {"status": "ok", "reason": "", "breaches": []}
+    if resp.status_code != 200:
+        return _failed("XposedOrNot " + _http_failure(resp))
+    try:
+        data = resp.json()
+    except ValueError:
+        return _failed("XposedOrNot unexpected response")
+    return {"status": "ok", "reason": "", **minimise_xposedornot(data)}
 
 
 def _hibp_get(path, email, key, settings, sleep):
@@ -184,7 +241,7 @@ def _hibp_get(path, email, key, settings, sleep):
 
 def _check_hibp(kind, email, settings, sleep):
     if not settings["hibp_enabled"]:
-        return _not_checked("HIBP not enabled for executive checks")
+        return _not_checked("HIBP not enabled")
     key = (os.getenv("HIBP_API_KEY") or "").strip()
     if not key:
         return _not_checked("HIBP key not set")
@@ -214,6 +271,7 @@ def run_all(email, settings=None, sleep=None) -> tuple:
     """({"sources": {...}}, transient_failure). One address only; nothing else is sent."""
     settings = settings or billing_flag.exec_check_settings()
     sources = {"hudsonrock": check_hudsonrock(email, settings, sleep),
+               "xposedornot": check_xposedornot(email, settings, sleep),
                "hibp_breaches": check_hibp_breaches(email, settings, sleep)}
     # pastes only make sense once the key works for breaches
     if sources["hibp_breaches"]["status"] == "not_checked":
@@ -226,5 +284,6 @@ def run_all(email, settings=None, sleep=None) -> tuple:
 
 
 SOURCE_LABELS = {"hudsonrock": "Infostealer records (Hudson Rock)",
+                 "xposedornot": "Data breaches (XposedOrNot)",
                  "hibp_breaches": "Data breaches (Have I Been Pwned)",
                  "hibp_pastes": "Public pastes (Have I Been Pwned)"}

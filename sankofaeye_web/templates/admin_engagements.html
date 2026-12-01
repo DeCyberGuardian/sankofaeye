@@ -45,6 +45,11 @@
   Their terms don't cover the free lookup for products. Set
   <code>exec_exposure.checks.hudsonrock_permission_confirmed: true</code> once you have it in writing.</div>
 {% endif %}
+{% if checks_cfg.xposedornot_enabled and not checks_cfg.xposedornot_license_confirmed %}
+<div class="alert alert-warning xposedornot-licence"><strong>XposedOrNot commercial licence pending — test use only.</strong>
+  Their free API is for personal and low-volume use (about 25 lookups an hour); commercial use
+  needs a licence or a paid plan. Set <code>exec_exposure.checks.xposedornot_license_confirmed: true</code> once you have one.</div>
+{% endif %}
 {% for e in errors %}
 <div class="alert alert-error">{{ e }}</div>
 {% endfor %}

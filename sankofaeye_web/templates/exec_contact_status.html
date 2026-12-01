@@ -5,6 +5,13 @@
 <p class="muted">Group counts only. Who has or hasn't responded is never shown. Engagement runs until {{ eng.ends_at.strftime('%d %B %Y') }}.</p>
 {% if ended %}<p class="muted">This engagement has ended. The group summary below is final.</p>{% endif %}
 {% include "_exec_company_view.html" %}
+{% if view.summary %}
+<div class="actions summary-downloads">
+  <a class="btn btn-secondary" href="{{ url_for('exec_exposure.summary_pdf', token=token) }}">Download summary (PDF)</a>
+  <a class="btn btn-secondary" href="{{ url_for('exec_exposure.summary_csv', token=token) }}">Download summary (CSV)</a>
+</div>
+<p class="muted" style="font-size:12px;">Aggregate counts only: no names, addresses or breach details.</p>
+{% endif %}
 {% if counts.awaiting_authorisation and not ended %}
 <p class="muted">{{ counts.awaiting_authorisation }} more address(es) are waiting for your confirmation e-mail.</p>
 {% endif %}

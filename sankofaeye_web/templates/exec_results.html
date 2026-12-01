@@ -12,40 +12,7 @@
 <p class="muted">The detailed results were deleted {{ detail_days }} days after the check, as
   promised. Only your risk level is kept until the engagement ends.</p>
 {% else %}
-{% for key in ['hudsonrock', 'hibp_breaches', 'hibp_pastes'] %}
-{% set s = sources.get(key) %}
-{% if s %}
-<h2 style="font-size:16px;margin:18px 0 6px;">{{ labels[key] }}</h2>
-{% if s.status != 'ok' %}
-<p class="not-checked">Not checked: {{ s.reason or 'not available' }}</p>
-{% elif key == 'hudsonrock' %}
-  {% if s.count %}
-  <p>{{ s.count }} infostealer infection{{ '' if s.count == 1 else 's' }} recorded{% if s.infections %}
-    ({% for i in s.infections %}{{ i.date }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}.</p>
-  <p class="muted">{{ meaning[key] }}</p>
-  {% else %}<p>No infostealer infections found in these records.</p>{% endif %}
-{% elif key == 'hibp_breaches' %}
-  {% if s.breaches %}
-  <ul>{% for b in s.breaches %}<li><strong>{{ b.name }}</strong>{% if b.date %} ({{ b.date }}){% endif %}{% if b.data_classes %}: {{ b.data_classes | join(', ') }}{% endif %}</li>{% endfor %}</ul>
-  <p class="muted">{{ meaning[key] }}</p>
-  {% else %}<p>No breaches found in Have I Been Pwned. (This doesn't prove the address was never in one.)</p>{% endif %}
-  {% if s.sensitive_count %}
-  <p>{{ s.sensitive_count }} further breach{{ '' if s.sensitive_count == 1 else 'es' }} from
-    {{ 'a sensitive-category site' if s.sensitive_count == 1 else 'sensitive-category sites' }}.
-    Change any password you reused there. (We don't name or keep the site.)</p>
-  {% endif %}
-{% elif key == 'hibp_pastes' %}
-  {% if s.pastes %}
-  <ul>{% for p in s.pastes %}<li>{{ p.source }}{% if p.date %} ({{ p.date }}){% endif %}</li>{% endfor %}</ul>
-  <p class="muted">{{ meaning[key] }}</p>
-  {% else %}<p>No public pastes found.</p>{% endif %}
-{% endif %}
-{% endif %}
-{% endfor %}
-{% if sources.get('hibp_breaches', {}).get('status') == 'ok' %}
-<p class="muted" style="font-size:12px;">Breach and paste data:
-  <a href="https://haveibeenpwned.com/">Have I Been Pwned</a> (CC BY 4.0).</p>
-{% endif %}
+{% include "_exposure_sources.html" %}
 {% endif %}
 
 <h2 style="font-size:16px;margin:18px 0 6px;">What to do now</h2>
@@ -64,6 +31,18 @@
   <button type="submit" class="btn btn-secondary">Share my risk level (not the details)</button>
   {% endif %}
 </form>
+
+<h2 style="font-size:16px;margin:18px 0 6px;">Keep a copy</h2>
+<div class="actions">
+  <a class="btn btn-secondary" href="{{ url_for('exec_exposure.results_pdf', token=token) }}">Download PDF</a>
+  {% if pdf_sends_left > 0 %}
+  <form method="POST" action="{{ url_for('exec_exposure.results_email_pdf', token=token) }}" style="display:inline;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="btn btn-secondary">Email me the PDF</button>
+  </form>
+  {% endif %}
+</div>
+<p class="muted" style="font-size:12px;">The PDF contains personal security information. It is e-mailed only to the address that was checked{% if pdf_sends_left > 0 %} (up to {{ pdf_sends_left }} more time{{ '' if pdf_sends_left == 1 else 's' }}){% endif %}.</p>
 
 <p style="margin-top:20px;"><a href="{{ url_for('exec_exposure.results_withdraw', token=token) }}">Withdraw and delete my results and address</a></p>
 {% endblock %}

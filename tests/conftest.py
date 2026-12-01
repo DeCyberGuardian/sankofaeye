@@ -59,6 +59,7 @@ os.environ.update({
     # Executive exposure routes are registered for the web tests; the default-off
     # behaviour is tested in a subprocess (tests/test_exec_onboarding.py).
     "EXEC_EXPOSURE_ENABLED": "true",
+    "EMAIL_CHECK_ENABLED": "true",
     "EXEC_HMAC_PEPPER": "test-pepper-0123456789abcdef",
     "SOURCE_BUDGET_DB": os.path.join(_TMP, "source_budget.db"),
 })

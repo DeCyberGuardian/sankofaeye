@@ -112,7 +112,11 @@ def check_plans() -> None:
 
 def check_exec_sources() -> None:
     """Executive-check sources (config only; never values)."""
-    from utils.billing_flag import exec_check_settings
+    from utils.billing_flag import exec_check_settings, email_check_enabled, exec_exposure_enabled
+    line("OK", "Email check (own address)",
+         "enabled" if email_check_enabled() else "disabled (email_check_enabled: false)")
+    line("OK", "Executive check",
+         "enabled" if exec_exposure_enabled() else "disabled (exec_exposure_enabled: false)")
     s = exec_check_settings()
     if not s["hudsonrock_enabled"]:
         line("OK", "Hudson Rock (exec)", "disabled")
@@ -122,6 +126,14 @@ def check_exec_sources() -> None:
         line("MISSING", "Hudson Rock (exec)", "written permission pending — test use only",
              "get written permission from Hudson Rock (or use their paid API), then set "
              "exec_exposure.checks.hudsonrock_permission_confirmed: true")
+    if not s["xposedornot_enabled"]:
+        line("OK", "XposedOrNot (exec)", "disabled")
+    elif s["xposedornot_license_confirmed"]:
+        line("OK", "XposedOrNot (exec)", "commercial licence confirmed")
+    else:
+        line("MISSING", "XposedOrNot (exec)", "commercial licence pending — test use only",
+             "get a licence or paid plan from XposedOrNot, then set "
+             "exec_exposure.checks.xposedornot_license_confirmed: true")
     if s["hibp_enabled"]:
         line("OK" if os.environ.get("HIBP_API_KEY", "").strip() else "MISSING",
              "HIBP (exec)", "enabled" + ("" if os.environ.get("HIBP_API_KEY", "").strip()

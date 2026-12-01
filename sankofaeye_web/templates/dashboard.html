@@ -36,6 +36,61 @@
 </div>
 {% endif %}
 
+{% if email_panel %}
+<!-- ── Tabs: Domain scan | Email check ── -->
+<div class="dash-tabs" style="display:flex;gap:4px;margin-bottom:-1px;">
+  <a href="{{ url_for('scan.dashboard') }}" class="dash-tab {% if tab == 'domain' %}active{% endif %}"
+     style="padding:8px 16px;border:1px solid var(--border);border-bottom:none;border-radius:6px 6px 0 0;
+            text-decoration:none;font-weight:600;font-size:14px;
+            {% if tab == 'domain' %}background:white;color:var(--teal);{% else %}background:var(--bg);color:var(--muted);{% endif %}">Domain scan</a>
+  <a href="{{ url_for('scan.dashboard', tab='email') }}" class="dash-tab {% if tab == 'email' %}active{% endif %}"
+     style="padding:8px 16px;border:1px solid var(--border);border-bottom:none;border-radius:6px 6px 0 0;
+            text-decoration:none;font-weight:600;font-size:14px;
+            {% if tab == 'email' %}background:white;color:var(--teal);{% else %}background:var(--bg);color:var(--muted);{% endif %}">Email check</a>
+</div>
+{% endif %}
+
+{% if email_panel and tab == 'email' %}
+<!-- ── 1b. EMAIL CHECK ── -->
+{% set ep = email_panel %}
+<div class="card email-check-card">
+  <h2>Email check</h2>
+  <p style="font-size:13px;color:var(--muted);">Check whether an address you can receive mail
+    at (work or personal) appears in known data breaches or infostealer malware records.
+    We e-mail a single-use link to that address and check nothing until it's opened there and
+    <strong>Run the check</strong> is pressed. Results stay behind that private link and are
+    deleted after 30 days.</p>
+  {% if ep.quota.limit is not none %}
+  <p style="font-size:12px;color:var(--muted);">Your plan: {{ ep.quota.limit }} check(s) per
+    {{ 'day' if ep.quota.days == 1 else ep.quota.days ~ ' days' }} ({{ ep.quota.used }} used).
+    The same address can be checked once every 7 days.</p>
+  {% endif %}
+  <form method="POST" action="{{ url_for('email_check.request_check') }}"
+        style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
+    <input type="hidden" name="csrf_token" value="{{ ep.csrf_token }}">
+    <div class="form-group" style="flex:1;margin-bottom:0;min-width:240px;">
+      <label>Email address</label>
+      <input type="email" name="address" value="{{ ep.prefill }}" required style="font-size:15px;">
+    </div>
+    <button type="submit" class="btn btn-primary" style="padding:10px 24px;"
+            {% if ep.quota.limit is not none and ep.quota.used >= ep.quota.limit %}disabled{% endif %}>
+      E-mail me the check link</button>
+  </form>
+  {% if ep.latest %}
+  <p class="self-check-status" style="font-size:13px;margin-top:12px;">Latest request:
+    {{ {'pending': 'link sent, waiting for it to be opened in that inbox',
+        'queued': 'checking', 'running': 'checking',
+        'done': 'finished; open the link in the e-mail to see the results',
+        'failed': 'could not finish; open the link in the e-mail to try again',
+        'cancelled': 'cancelled'}[ep.latest.status] }}.</p>
+  {% endif %}
+  <p style="font-size:12px;color:var(--muted);">Sources: Hudson Rock (infostealer records),
+    XposedOrNot and, when enabled, Have I Been Pwned (breaches). Each receives only the
+    address being checked. <a href="{{ url_for('email_check.privacy') }}">Privacy notice</a></p>
+</div>
+{% endif %}
+
+{% if tab != 'email' %}
 <!-- ── 1. SCAN FORM ── -->
 <div class="card">
   <h2>New Passive Exposure Scan</h2>
@@ -98,6 +153,7 @@
     </p>
   </form>
 </div>
+{% endif %}{# /domain tab #}
 
 <!-- ── 2. RECENT SCANS ── -->
 <div class="card">

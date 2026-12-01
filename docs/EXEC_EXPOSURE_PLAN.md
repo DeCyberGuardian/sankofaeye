@@ -529,7 +529,8 @@ Every outbound call from this feature is listed here. Anything not listed is not
 | Results link e-mail | The same SMTP provider | Executive's address, one-time link | Delivery status |
 | Breach check | Have I Been Pwned (`haveibeenpwned.com` API, Australia) | The executive's address, [OPERATOR]'s API key, the User-Agent | Breach name, date, data classes, password yes/no. Sensitive breaches: count and password yes/no only |
 | Paste check | Have I Been Pwned (paste API) | The executive's address, the API key | Paste source, date, count |
-| Infostealer check | Hudson Rock Cavalier (Israel) | The executive's address | Infection date, corporate-login yes/no and count, stealer family |
+| Infostealer check | Hudson Rock Cavalier (Israel) | The executive's address | Infection count and dates only (Phase D3) |
+| Breach check (added 2026-12-01) | XposedOrNot breach analytics (Google Cloud, region not stated) | The executive's address | Breach name, year, data categories. **⚖ Commercial use needs their licence; attribution required** |
 
 **Never sent** for this feature: the executive's name, the company's other data, scan
 results, or anything to Hunter.io, GitHub, SecurityTrails, Censys, search engines, social
@@ -674,3 +675,57 @@ New blueprint `routes/exec_exposure.py`.
 | L10 | Deletion scope on withdrawal or departure (what evidence may be kept) | 10, 14 #17 |
 | L11 | Final privacy-notice wording, including the sharing checkbox and the sensitive-category sentence | 13 |
 | L12 | Third-party terms: HIBP, Hudson Rock, SMTP provider | 10, 15 |
+
+---
+
+## 20. Own-address e-mail check (revised 2026-12-01)
+
+The **"Email check" tab** sits on the dashboard next to "Domain scan", with the account
+e-mail pre-filled; there is also a nav link.
+
+**Switch:** `email_check_enabled` (config, default false; env `EMAIL_CHECK_ENABLED`). It is
+**independent** of `exec_exposure_enabled`. Routes are registered only when it is on, and
+`check_setup.py` reports it.
+
+**Addresses and proof:**
+- **Any address the user can receive mail at**, work or personal.
+- Ownership and consent are proven by a single-use link sent to that address, valid for
+  24 hours. **Nothing goes to any source until its owner presses "Run the check".**
+- The link page shows who asked, with the account e-mail masked (`s***o@g***.com`). It also
+  offers **"I didn't request this"**, which cancels the link and checks nothing.
+
+**Anti-spam:**
+- At most **5 unused links per user**.
+- At most **3 links to the same address per 24 hours**, across all requesters.
+
+**Limits per plan** (`plans.*.email_checks_per_period` / `email_check_period_days`), counted
+when a check **runs**:
+
+| Plan | Checks |
+|---|---|
+| Free | 1 per 7 days |
+| Basic | 3 per day |
+| Professional | 10 per day |
+| Enterprise | 25 per day |
+
+Admins are unlimited.
+
+**Same address once per 7 days** (all plans; XposedOrNot caches about 8 days): a repeat
+request inside the window doesn't re-run. The link to the existing results is re-sent to
+that address instead.
+
+**Same machinery as the executive check:**
+- The same `exec_sources.run_all` (Hudson Rock, XposedOrNot, and HIBP when enabled).
+- The same minimisation, encryption, tier and "Not checked" rules.
+- The same shared source budgets (`source_budgets.daily.xposedornot: 90`).
+
+**Results and deletion:**
+- Results are only behind the mailbox link, kept for 30 days, and deletable on the page.
+- A daily `email_check_purge` job (only when the switch is on) removes unused links after
+  24 hours and results after 30 days.
+
+**Privacy notice:** its own short own-address notice at `/email-check/privacy`, with a
+separate version constant `SELF_NOTICE_VERSION`. The version is recorded in the audit when a
+check runs. **⚖ LEGAL REVIEW** of the wording.
+
+**Audit:** user ids and per-source outcomes only, never addresses or results.

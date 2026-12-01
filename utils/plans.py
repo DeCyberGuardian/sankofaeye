@@ -42,13 +42,17 @@ _ENT = _PRO + ["exec_email_check", "name_watch", "siem_export"]
 
 DEFAULT_PLANS = {
     "free":         {"name": "Free", "price_text": "", "daily_scan_limit": 3,
-                     "features": _FREE, "api_rate_per_hour": 10},
+                     "features": _FREE, "api_rate_per_hour": 10,
+                     "email_checks_per_period": 1, "email_check_period_days": 7},
     "basic":        {"name": "Basic", "price_text": "", "daily_scan_limit": 10,
-                     "features": _BASIC, "api_rate_per_hour": 60},
+                     "features": _BASIC, "api_rate_per_hour": 60,
+                     "email_checks_per_period": 3, "email_check_period_days": 1},
     "professional": {"name": "Professional", "price_text": "", "daily_scan_limit": 25,
-                     "features": _PRO, "api_rate_per_hour": 300},
+                     "features": _PRO, "api_rate_per_hour": 300,
+                     "email_checks_per_period": 10, "email_check_period_days": 1},
     "enterprise":   {"name": "Enterprise", "price_text": "", "daily_scan_limit": 200,
-                     "features": _ENT, "api_rate_per_hour": 3000},
+                     "features": _ENT, "api_rate_per_hour": 3000,
+                     "email_checks_per_period": 25, "email_check_period_days": 1},
 }
 DEFAULT_MONITORING_DAYS = 7
 
@@ -101,6 +105,10 @@ def catalog() -> dict:
             "features": clean,
             "api_rate_per_hour": _int(p.get("api_rate_per_hour",
                                             d.get("api_rate_per_hour", 10)), 10),
+            "email_checks_per_period": max(0, _int(p.get(
+                "email_checks_per_period", d.get("email_checks_per_period", 1)), 1)),
+            "email_check_period_days": max(1, _int(p.get(
+                "email_check_period_days", d.get("email_check_period_days", 7)), 7)),
             "monitoring_interval_days": _int(p.get("monitoring_interval_days",
                                                    DEFAULT_MONITORING_DAYS),
                                              DEFAULT_MONITORING_DAYS),
@@ -267,3 +275,11 @@ def plan_skip_reason(feature) -> str:
     if billing_flag.billing_enabled() or billing_flag.current_scan_owner_allows(feature):
         return ""
     return f"available on {required_plan(feature) or 'a higher plan'}"
+
+
+def email_check_limit(user) -> tuple:
+    """(checks, period_days) for own-address e-mail checks; admins: (None, 1) = unlimited."""
+    if _is_admin(user):
+        return None, 1
+    p = catalog().get(plan_for(user), catalog()["free"])
+    return p["email_checks_per_period"], p["email_check_period_days"]

@@ -219,7 +219,8 @@ def email_on_domain(email: str, domain: str) -> bool:
 import tldextract
 from email.utils import parseaddr
 
-NOTICE_VERSION = "2026-12-01.1"          # bump when the consent / privacy wording changes
+NOTICE_VERSION = "2026-12-01.2"          # bump when the consent / privacy wording changes
+# 2026-12-01.2: XposedOrNot added as a breach source.
 # 2026-12-01.1: risk levels Low / Medium / High; withdraw deletes immediately.
 TOKEN_BYTES = 32
 
@@ -349,8 +350,13 @@ TIER_ORDER = (TIER_LOW, TIER_MEDIUM, TIER_HIGH)
 
 
 def _parse_day(value):
+    """'YYYY-MM-DD'; a bare 'YYYY' (XposedOrNot) is read as 31 Dec of that year, so a
+    breach is never treated as older than it might be."""
+    v = str(value or "")
+    if re.fullmatch(r"\d{4}", v):
+        return datetime(int(v), 12, 31).date()
     try:
-        return datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
+        return datetime.strptime(v[:10], "%Y-%m-%d").date()
     except (TypeError, ValueError):
         return None
 
@@ -381,8 +387,9 @@ def assess_tier(results: dict, today=None) -> tuple:
                   (ran.get("hudsonrock") or {}).get("infections") or []]
     if (ran.get("hudsonrock") or {}).get("count", 0) and not infections:
         infections = [None]                       # infected, date unknown
-    pw_breaches = [age_days(b.get("date")) for b in
-                   (ran.get("hibp_breaches") or {}).get("breaches") or []
+    all_breaches = (((ran.get("hibp_breaches") or {}).get("breaches") or [])
+                    + ((ran.get("xposedornot") or {}).get("breaches") or []))
+    pw_breaches = [age_days(b.get("date")) for b in all_breaches
                    if any("password" in str(c).lower() for c in b.get("data_classes") or [])]
     pastes = [age_days(p.get("date")) for p in (ran.get("hibp_pastes") or {}).get("pastes") or []]
 
