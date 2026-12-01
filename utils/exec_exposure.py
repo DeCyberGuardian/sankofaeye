@@ -219,7 +219,8 @@ def email_on_domain(email: str, domain: str) -> bool:
 import tldextract
 from email.utils import parseaddr
 
-NOTICE_VERSION = "2026-11-30.1"          # bump when the consent / privacy wording changes
+NOTICE_VERSION = "2026-12-01.1"          # bump when the consent / privacy wording changes
+# 2026-12-01.1: risk levels Low / Medium / High; withdraw deletes immediately.
 TOKEN_BYTES = 32
 
 # Bundled public-suffix snapshot only: no network fetch, no cache writes.
@@ -274,6 +275,7 @@ def token_hash(token: str, purpose: str) -> str:
 
 _REDACT_EMAIL = re.compile(r"[^\s<>()\[\]'\",;:]+@[^\s<>()\[\]'\",;:]+")
 # Token-like: 32+ URL-safe chars, or 20+ containing a digit (keeps exception names readable)
+_REDACT_IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _REDACT_TOKEN = re.compile(r"[A-Za-z0-9_\-]{32,}|(?=[A-Za-z_\-]*\d)[A-Za-z0-9_\-]{20,}")
 
 
@@ -284,6 +286,7 @@ def redact(text, secrets=(), limit: int = 200) -> str:
         if s:
             out = out.replace(s, "<redacted>")
     out = _REDACT_EMAIL.sub("<address>", out)
+    out = _REDACT_IPV4.sub("<ip>", out)
     out = _REDACT_TOKEN.sub("<token>", out)
     return out[:limit]
 
@@ -335,3 +338,58 @@ def address_errors(email: str, domain: str, label: str = "Address") -> list:
 def global_code_entry_paused(failed_last_hour: int, limit: int) -> bool:
     """More than `limit` failed code entries (all accounts) in the last hour pauses entry."""
     return failed_last_hour > limit
+
+
+# ── Phase D3: risk tier (the ONE place the rules live; see the plan doc §9) ──
+
+TIER_LOW, TIER_MEDIUM, TIER_HIGH, NOT_ASSESSED = "low", "medium", "high", "not_assessed"
+TIER_LABELS = {TIER_LOW: "Low", TIER_MEDIUM: "Medium", TIER_HIGH: "High",
+               NOT_ASSESSED: "Not assessed"}
+TIER_ORDER = (TIER_LOW, TIER_MEDIUM, TIER_HIGH)
+
+
+def _parse_day(value):
+    try:
+        return datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return None
+
+
+def assess_tier(results: dict, today=None) -> tuple:
+    """(tier, partial) from minimised results. Rules:
+      High   — an infostealer infection in the last 24 months, or a breach that
+               exposed passwords in the last 12 months.
+      Medium — an older infostealer infection; a password breach in the last 3
+               years; or any paste in the last 3 years.
+      Low    — anything else (nothing found; only old breaches, or breaches
+               without passwords).
+      Not assessed — no source ran. Never reported as Low.
+    Sensitive-category breaches never count. Only sources that ran are used;
+    `partial` is True when any source was not checked."""
+    today = today or utcnow().date()
+    sources = (results or {}).get("sources") or {}
+    ran = {k: v for k, v in sources.items() if (v or {}).get("status") == "ok"}
+    partial = any((v or {}).get("status") != "ok" for v in sources.values()) or not sources
+    if not ran:
+        return NOT_ASSESSED, True
+
+    def age_days(d):
+        day = _parse_day(d)
+        return (today - day).days if day else None
+
+    infections = [age_days(i.get("date")) for i in
+                  (ran.get("hudsonrock") or {}).get("infections") or []]
+    if (ran.get("hudsonrock") or {}).get("count", 0) and not infections:
+        infections = [None]                       # infected, date unknown
+    pw_breaches = [age_days(b.get("date")) for b in
+                   (ran.get("hibp_breaches") or {}).get("breaches") or []
+                   if any("password" in str(c).lower() for c in b.get("data_classes") or [])]
+    pastes = [age_days(p.get("date")) for p in (ran.get("hibp_pastes") or {}).get("pastes") or []]
+
+    if any(a is None or a <= 730 for a in infections) or \
+            any(a is not None and a <= 365 for a in pw_breaches):
+        return TIER_HIGH, partial
+    if infections or any(a is not None and a <= 1095 for a in pw_breaches) or \
+            any(a is None or a <= 1095 for a in pastes):
+        return TIER_MEDIUM, partial
+    return TIER_LOW, partial

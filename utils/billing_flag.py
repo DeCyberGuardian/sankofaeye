@@ -124,6 +124,28 @@ def exec_settings() -> dict:
             "stuck_sending_minutes": num("stuck_sending_minutes", 10)}
 
 
+def exec_check_settings() -> dict:
+    """Phase D3 check settings (config.yaml `exec_exposure.checks:`; no secrets)."""
+    cfg = (_yaml().get("exec_exposure") or {}).get("checks") or {}
+    def num(key, default, lo=0):
+        try:
+            return max(lo, int(cfg.get(key, default)))
+        except (TypeError, ValueError):
+            return default
+    def flag(key, default):
+        v = cfg.get(key, default)
+        return v if isinstance(v, bool) else str(v).strip().lower() in ("1", "true", "yes", "on")
+    return {"hudsonrock_enabled": flag("hudsonrock_enabled", True),
+            "hudsonrock_permission_confirmed": flag("hudsonrock_permission_confirmed", False),
+            "hudsonrock_requests_per_minute": num("hudsonrock_requests_per_minute", 10, 1),
+            "hibp_enabled": flag("hibp_enabled", False),
+            "hibp_requests_per_minute": num("hibp_requests_per_minute", 10, 1),
+            "aggregate_min": num("aggregate_min", 3, 3),           # never below 3
+            "results_detail_days": num("results_detail_days", 30, 1),
+            "stuck_check_minutes": num("stuck_check_minutes", 10, 1),
+            "summary_view_days": num("summary_view_days", 30, 0)}
+
+
 def domain_daily_scan_limit() -> int:
     return _int("DOMAIN_DAILY_SCAN_LIMIT", "domain_daily_scan_limit", 3)
 

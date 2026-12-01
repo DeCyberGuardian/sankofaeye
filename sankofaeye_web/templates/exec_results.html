@@ -1,0 +1,69 @@
+{% extends "exec_token_base.html" %}
+{% block title %}Your results{% endblock %}
+{% block content %}
+<h1>Your results</h1>
+<p class="muted">Private to you. {{ eng.company_name }} never sees these details.
+  This link works until {{ eng.ends_at.strftime('%d %B %Y') }}.</p>
+
+<p>Your risk level: <strong class="tier">{{ tier }}</strong>{% if partial %}
+  <span class="muted">(based only on the sources that could be checked; see below)</span>{% endif %}</p>
+
+{% if detail_deleted %}
+<p class="muted">The detailed results were deleted {{ detail_days }} days after the check, as
+  promised. Only your risk level is kept until the engagement ends.</p>
+{% else %}
+{% for key in ['hudsonrock', 'hibp_breaches', 'hibp_pastes'] %}
+{% set s = sources.get(key) %}
+{% if s %}
+<h2 style="font-size:16px;margin:18px 0 6px;">{{ labels[key] }}</h2>
+{% if s.status != 'ok' %}
+<p class="not-checked">Not checked: {{ s.reason or 'not available' }}</p>
+{% elif key == 'hudsonrock' %}
+  {% if s.count %}
+  <p>{{ s.count }} infostealer infection{{ '' if s.count == 1 else 's' }} recorded{% if s.infections %}
+    ({% for i in s.infections %}{{ i.date }}{% if not loop.last %}, {% endif %}{% endfor %}){% endif %}.</p>
+  <p class="muted">{{ meaning[key] }}</p>
+  {% else %}<p>No infostealer infections found in these records.</p>{% endif %}
+{% elif key == 'hibp_breaches' %}
+  {% if s.breaches %}
+  <ul>{% for b in s.breaches %}<li><strong>{{ b.name }}</strong>{% if b.date %} ({{ b.date }}){% endif %}{% if b.data_classes %}: {{ b.data_classes | join(', ') }}{% endif %}</li>{% endfor %}</ul>
+  <p class="muted">{{ meaning[key] }}</p>
+  {% else %}<p>No breaches found in Have I Been Pwned. (This doesn't prove the address was never in one.)</p>{% endif %}
+  {% if s.sensitive_count %}
+  <p>{{ s.sensitive_count }} further breach{{ '' if s.sensitive_count == 1 else 'es' }} from
+    {{ 'a sensitive-category site' if s.sensitive_count == 1 else 'sensitive-category sites' }}.
+    Change any password you reused there. (We don't name or keep the site.)</p>
+  {% endif %}
+{% elif key == 'hibp_pastes' %}
+  {% if s.pastes %}
+  <ul>{% for p in s.pastes %}<li>{{ p.source }}{% if p.date %} ({{ p.date }}){% endif %}</li>{% endfor %}</ul>
+  <p class="muted">{{ meaning[key] }}</p>
+  {% else %}<p>No public pastes found.</p>{% endif %}
+{% endif %}
+{% endif %}
+{% endfor %}
+{% if sources.get('hibp_breaches', {}).get('status') == 'ok' %}
+<p class="muted" style="font-size:12px;">Breach and paste data:
+  <a href="https://haveibeenpwned.com/">Have I Been Pwned</a> (CC BY 4.0).</p>
+{% endif %}
+{% endif %}
+
+<h2 style="font-size:16px;margin:18px 0 6px;">What to do now</h2>
+<ul class="checklist">{% for item in checklist %}<li>{{ item }}</li>{% endfor %}</ul>
+
+<h2 style="font-size:16px;margin:18px 0 6px;">Sharing</h2>
+<form method="POST">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {% if sharing %}
+  <p>You share your risk level (not the details) with {{ eng.company_name }}.</p>
+  <input type="hidden" name="share" value="0">
+  <button type="submit" class="btn btn-secondary">Stop sharing my risk level</button>
+  {% else %}
+  <p>Your risk level is not shared with {{ eng.company_name }}.</p>
+  <input type="hidden" name="share" value="1">
+  <button type="submit" class="btn btn-secondary">Share my risk level (not the details)</button>
+  {% endif %}
+</form>
+
+<p style="margin-top:20px;"><a href="{{ url_for('exec_exposure.results_withdraw', token=token) }}">Withdraw and delete my results and address</a></p>
+{% endblock %}

@@ -110,6 +110,27 @@ def check_plans() -> None:
              "use only: " + ", ".join(plans.FEATURES))
 
 
+def check_exec_sources() -> None:
+    """Executive-check sources (config only; never values)."""
+    from utils.billing_flag import exec_check_settings
+    s = exec_check_settings()
+    if not s["hudsonrock_enabled"]:
+        line("OK", "Hudson Rock (exec)", "disabled")
+    elif s["hudsonrock_permission_confirmed"]:
+        line("OK", "Hudson Rock (exec)", "written permission confirmed")
+    else:
+        line("MISSING", "Hudson Rock (exec)", "written permission pending — test use only",
+             "get written permission from Hudson Rock (or use their paid API), then set "
+             "exec_exposure.checks.hudsonrock_permission_confirmed: true")
+    if s["hibp_enabled"]:
+        line("OK" if os.environ.get("HIBP_API_KEY", "").strip() else "MISSING",
+             "HIBP (exec)", "enabled" + ("" if os.environ.get("HIBP_API_KEY", "").strip()
+                                         else ", HIBP_API_KEY not set"),
+             "add HIBP_API_KEY to .env (a paid Core plan or higher)")
+    else:
+        line("OK", "HIBP (exec)", "disabled (exec_exposure.checks.hibp_enabled: false)")
+
+
 # ── tools ─────────────────────────────────────────────────────
 
 def _run(cmd, timeout=30):
@@ -257,6 +278,7 @@ def main(argv=None) -> int:
     print("SankofaEye setup check — values are never printed\n")
     check_env()
     check_plans()
+    check_exec_sources()
     check_subfinder()
     check_harvester()
     if not args.skip_network:

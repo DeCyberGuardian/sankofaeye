@@ -1,0 +1,15 @@
+Hi {{ name }},
+
+Your results from the executive exposure check for {{ company }} are ready.
+
+They are private to you. Open them here:
+{{ url }}
+
+This link works until {{ ends }}. Please don't forward it.
+
+Withdraw and delete your results and address at any time:
+{{ withdraw_url }}
+
+Privacy notice: {{ privacy_url }}
+
+{{ operator }}

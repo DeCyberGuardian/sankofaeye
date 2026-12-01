@@ -37,7 +37,9 @@ from utils import exec_mailer
 exec_bp = Blueprint("exec_exposure", __name__)
 
 TOKEN_ENDPOINTS = {"exec_exposure.contact_page", "exec_exposure.status_page",
-                   "exec_exposure.consent_page", "exec_exposure.privacy"}
+                   "exec_exposure.consent_page", "exec_exposure.privacy",
+                   "exec_exposure.results_page", "exec_exposure.results_withdraw",
+                   "exec_exposure.withdraw_page", "exec_exposure.consent_withdraw"}
 
 
 @exec_bp.after_request
@@ -201,6 +203,10 @@ def _admin_rows():
             "contact_resent": bool(contact and contact.resent),
             "invites_resent": m.Invite.query.filter_by(engagement_id=e.id, resent=True).count() > 0,
             "counts": svc.counts(e.id),
+            # D3: summary publish state (counts only); admin never sees individual results
+            "summary": m.GroupSummary.query.filter_by(engagement_id=e.id).first(),
+            "can_publish": svc.can_publish(e.id),
+            "summary_candidates": len(svc.summary_candidates(e.id)),
         })
     return rows
 
@@ -216,6 +222,7 @@ def _render_admin(new_code=None, form=None, errors=None, status=200):
         new_code=new_code, form=form or {}, errors=errors or [], csrf_token=_csrf_token(),
         pepper_ok=core.pepper_configured(), operator_ok=_operator_ready(),
         blockers=exec_mailer.sending_blockers(), code_entry_paused=_global_pause_active(),
+        checks_cfg=billing_flag.exec_check_settings(),
         defaults={"max_executives": core.DEFAULT_MAX_EXECUTIVES,
                   "term_days": core.DEFAULT_TERM_DAYS}), status
 
@@ -494,6 +501,39 @@ def admin_resend_invites(eng_id):
     return _back()
 
 
+@exec_bp.route("/admin/engagements/<int:eng_id>/retry-checks", methods=["POST"])
+@admin_required
+def admin_retry_checks(eng_id):
+    """Re-queue failed checks (and re-send results e-mails that failed)."""
+    eng = _admin_eng(eng_id)
+    n = svc.retry_failed_checks(eng.id)
+    audit("retry_checks", "operator", current_user.email, eng.id, str(n))
+    _db().session.commit()
+    if n:
+        svc.start_checker(current_app._get_current_object())
+    resent = svc.retry_results_emails(eng.id)
+    flash(f"Retrying {n} failed check(s)." + (f" Re-sent {resent} results e-mail(s)."
+                                              if resent else ""), "success")
+    return _back()
+
+
+@exec_bp.route("/admin/engagements/<int:eng_id>/publish-summary", methods=["POST"])
+@admin_required
+def admin_publish_summary(eng_id):
+    """Publish the group summary early (once; then frozen). Only with enough results."""
+    eng = _admin_eng(eng_id)
+    if not svc.can_publish(eng.id):
+        flash("The group summary can be published once at least "
+              f"{billing_flag.exec_check_settings()['aggregate_min']} executives who are not "
+              "sharing their level have finished (and only once).", "error")
+        return _back()
+    s = svc.publish_summary(eng.id, "admin", current_user.email)
+    flash({"shown": "Group summary published.",
+           "suppressed": "Published: everyone is at the same level, so the summary is hidden "
+                         "to protect individuals."}.get(s.state, "Published."), "success")
+    return _back()
+
+
 @exec_bp.route("/admin/alerts/<int:alert_id>/ack", methods=["POST"])
 @admin_required
 def admin_ack_alert(alert_id):
@@ -590,6 +630,12 @@ def _active_engagement_or_redirect():
 @exec_bp.route("/exec/engagement")
 @company_flow
 def engagement():
+    ended = _current_engagement()
+    if ended and core.engagement_status(ended) == "ended":
+        # Read-only: the frozen group summary (published automatically at the end).
+        svc.publish_due_summaries()
+        return render_template("exec_engagement_ended.html", eng=ended,
+                               view=svc.company_view(ended.id))
     eng, resp = _active_engagement_or_redirect()
     if resp:
         return resp
@@ -608,6 +654,7 @@ def engagement():
         "exec_engagement.html", eng=eng, v=v, csrf_token=_csrf_token(),
         record_host=core.verify_hosts(v.domain)[0], record_value=core.verify_record_value(v.token),
         operator=billing_flag.operator_settings(), counts=svc.counts(eng.id),
+        view=svc.company_view(eng.id),
         room=max(eng.max_executives - len(existing), 0),
         resend_used=m.Invite.query.filter_by(engagement_id=eng.id, resent=True).count() > 0)
 
@@ -779,14 +826,22 @@ def status_page(token):
             status_token_hmac=core.token_hash(token, "status")).first()
     except core.PepperMissing:
         contact = None
-    if not contact or not contact.status_token_expires_at \
-            or core.utcnow() >= contact.status_token_expires_at:
+    if not contact or not contact.status_token_expires_at:
         return _invalid_link()
     eng = _db().session.get(m.Engagement, contact.engagement_id)
-    if not eng or core.engagement_status(eng) in ("revoked", "ended"):
+    if not eng or core.engagement_status(eng) == "revoked":
         return _invalid_link()
-    return render_template("exec_contact_status.html", eng=eng, counts=svc.counts(eng.id),
-                           op=billing_flag.operator_settings())
+    now = core.utcnow()
+    # After the end, the link keeps showing the frozen group summary for a while.
+    view_until = contact.status_token_expires_at + timedelta(
+        days=billing_flag.exec_check_settings()["summary_view_days"])
+    if now >= view_until:
+        return _invalid_link()
+    if core.engagement_status(eng) == "ended":
+        svc.publish_due_summaries(now)
+    return render_template("exec_contact_status.html", eng=eng, view=svc.company_view(eng.id),
+                           counts=svc.counts(eng.id), op=billing_flag.operator_settings(),
+                           ended=core.engagement_status(eng) == "ended")
 
 
 def _invite_for(token):
@@ -813,7 +868,7 @@ def consent_page(token):
     op = billing_flag.operator_settings()
     if request.method == "GET":             # display only: ?choice= just pre-selects
         return render_template(
-            "exec_consent.html", eng=eng, op=op, csrf_token=_csrf_token(),
+            "exec_consent.html", eng=eng, op=op, csrf_token=_csrf_token(), token=token,
             email=exec_crypto.decrypt(inv.email_enc),
             name=exec_crypto.decrypt(inv.name_enc) or "there",
             choice=request.args.get("choice", ""))
@@ -844,3 +899,96 @@ def consent_page(token):
 def privacy():
     return render_template("exec_privacy.html", op=billing_flag.operator_settings(),
                            version=core.NOTICE_VERSION)
+
+
+# ── Phase D3: executive results + withdraw (token pages; GET never changes state) ──
+
+HARDENING_CHECKLIST = [
+    "Turn on multi-factor authentication (MFA) for your work e-mail and every work system.",
+    "Use a password manager, with a different password for every account.",
+    "Change any password you have reused, starting with accounts that appear above.",
+    "Check your devices for infostealer malware: run a full antivirus scan, keep the "
+    "operating system updated, and ask IT to review any device you're unsure about.",
+    "Keep personal accounts separate from work: don't use your work address or work "
+    "passwords for personal sites.",
+]
+
+SOURCE_MEANING = {
+    "hudsonrock": "Infostealer malware copies saved logins from an infected computer. An "
+                  "infection means passwords saved on that device should be treated as known "
+                  "to criminals.",
+    "hibp_breaches": "Your address was in a company's data that was leaked. If passwords "
+                     "were included, any password you used there (or reused elsewhere) "
+                     "should be changed.",
+    "hibp_pastes": "Your address was published on a public paste site, often in lists used "
+                   "for spam or phishing.",
+}
+
+
+@exec_bp.route("/exec/r/<token>", methods=["GET", "POST"])
+def results_page(token):
+    c, inv, eng = svc.check_for_results_token(token)
+    if not c:
+        return _invalid_link()
+    con = svc.consent_for(inv)
+    if request.method == "POST":                   # sharing on/off (CSRF)
+        _check_csrf()
+        svc.set_sharing(inv, request.form.get("share") == "1")
+        return redirect(url_for("exec_exposure.results_page", token=token))
+    audit("results_viewed", "executive", f"invite:{inv.id}", eng.id, "ok")
+    _db().session.commit()
+    results = svc.decrypt_results(c)
+    from utils import exec_sources as _src
+    return render_template(
+        "exec_results.html", eng=eng, op=billing_flag.operator_settings(),
+        results=results, sources=(results.get("sources") or {}), labels=_src.SOURCE_LABELS,
+        meaning=SOURCE_MEANING, tier=core.TIER_LABELS.get(svc.tier_of(c), "Not assessed"),
+        partial=c.partial, sharing=bool(con and con.share_tier), checklist=HARDENING_CHECKLIST,
+        detail_deleted=not c.results_enc, csrf_token=_csrf_token(), token=token,
+        detail_days=billing_flag.exec_check_settings()["results_detail_days"])
+
+
+def _withdraw_confirm(action_url):
+    return render_template("exec_withdraw.html", action=action_url, csrf_token=_csrf_token(),
+                           op=billing_flag.operator_settings())
+
+
+def _withdrawn_page():
+    return render_template("exec_token_done.html", title="Withdrawn",
+                           message="Done. Your results and your address have been deleted, "
+                                   "and nothing more will be checked or sent to you.")
+
+
+@exec_bp.route("/exec/r/<token>/withdraw", methods=["GET", "POST"])
+def results_withdraw(token):
+    c, inv, _eng = svc.check_for_results_token(token)
+    if not c:
+        return _invalid_link()
+    if request.method == "GET":
+        return _withdraw_confirm(url_for("exec_exposure.results_withdraw", token=token))
+    _check_csrf()
+    svc.withdraw(inv, "results_page")
+    return _withdrawn_page()
+
+
+@exec_bp.route("/exec/w/<token>", methods=["GET", "POST"])
+def withdraw_page(token):
+    inv = svc.invite_for_withdraw_token(token)
+    if not inv:
+        return _invalid_link()
+    if request.method == "GET":
+        return _withdraw_confirm(url_for("exec_exposure.withdraw_page", token=token))
+    _check_csrf()
+    svc.withdraw(inv, "email_link")
+    return _withdrawn_page()
+
+
+@exec_bp.route("/exec/i/<token>/withdraw", methods=["POST"])
+def consent_withdraw(token):
+    """From the consent page: withdraw before deciding (deletes the address)."""
+    inv, _eng = _invite_for(token)
+    if not inv:
+        return _invalid_link()
+    _check_csrf()
+    svc.withdraw(inv, "consent_page")
+    return _withdrawn_page()

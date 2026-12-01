@@ -302,11 +302,20 @@ The company sees **group results**, never an individual's, unless that executive
 - An opted-in executive's sensitive-category notice is **never** shared, and never affects
   the shared tier.
 
-**Risk tier definitions:**
-- **None:** no exposure found.
-- **Low:** only old breaches (more than 3 years) without passwords.
-- **Elevated:** a breach with passwords, or any paste, in the last 3 years.
-- **High:** any infostealer infection, or a breach with passwords in the last 12 months.
+**Risk tier definitions** (updated 2026-12-01 for Phase D3; the rules live in one function,
+`utils/exec_exposure.assess_tier`):
+- **High:** an infostealer infection in the last 24 months (or with an unknown date), or a
+  breach that exposed passwords in the last 12 months.
+- **Medium:** an older infostealer infection; a breach with passwords in the last 3 years; or
+  any paste in the last 3 years.
+- **Low:** anything else. That includes nothing found, only breaches older than 3 years, or
+  breaches without passwords.
+- **Not assessed:** no source could run, for example all disabled or the key rejected. It is
+  never reported as Low. The executive counts as completed but is excluded from the group
+  summary.
+
+The tier uses only the sources that ran. When a source was not checked, the result is marked
+partial and every view says so.
 
 Sensitive-category breaches never count toward the tier. The company sees tier labels and
 generic advice ("enable MFA, rotate passwords"), never which breach or when.
@@ -318,10 +327,27 @@ generic advice ("enable MFA, rotate passwords"), never which breach or when.
 - Confirm the opt-in wording, and that an opt-in given on the employer's request is freely
   given.
 
-**Executive access:**
-- Each visit to the detail page sends a **fresh single-use link** (15-minute expiry) to the
-  executive's corporate mailbox. A forwarded old link does not work.
+**Executive access** (as built in Phase D3):
+- The "Your results are ready" e-mail carries **one private link**. It is a random 32-byte
+  token, stored only as a keyed hash, and it **expires when the engagement ends**.
+- The trade-off against the earlier design (a fresh 15-minute link per visit) is that a
+  forwarded link keeps working until the end. The page sets no-referrer, noindex and no-store
+  headers, and withdraw is one click away.
 - There are no passwords and no SankofaEye account.
+
+**Group summary: published once, then frozen** (differencing protection, Phase D3):
+- Before publishing, the company sees **counts only** (invited / checks finished / not
+  completed) plus any opted-in individual levels.
+- The summary is published **once**:
+  - automatically when the engagement ends; or
+  - earlier by an operator, with "Publish group summary". The button is enabled only when at
+    least `aggregate_min` executives who are not sharing have finished.
+- After that the numbers are **frozen**. Later completions or withdrawals don't change them;
+  withdrawn people's data is still deleted, and the frozen counts hold no personal data.
+- **Same-tier rule:** if everyone in it is at the same level, the published summary is hidden
+  entirely. This is stricter than the earlier "coarse statement" idea.
+- The publish event is audited.
+- The company can view the frozen summary for `summary_view_days` (default 30) after the end.
 
 ---
 
@@ -336,9 +362,19 @@ generic advice ("enable MFA, rotate passwords"), never which breach or when.
 | Audit log | **⚖ LEGAL REVIEW:** proposed 2 years (existing `audit_retention_days` is 365) | Purged by the existing purge job pattern |
 | Unredeemed codes, expired tokens | 30 days after expiry | Deleted |
 
+**Retention job (Phase D3):** `exec_service.purge_expired()` runs **daily** from the
+scheduler, and only when `exec_exposure_enabled`. Each run:
+- publishes due group summaries;
+- deletes detailed results 30 days after the check;
+- deletes tiers, checks, addresses, names and tokens at engagement end or revocation;
+- deletes expired withdraw tokens 30 days after expiry;
+- writes a `purge_run` audit event with counts only.
+
 **On request:**
-- **Withdraw consent:** one click on the executive's page. No further checks run; detail and
-  tier are deleted within 24 hours. They leave both the individual list and the aggregate.
+- **Withdraw consent:** a link in **every** executive e-mail and on the consent and results
+  pages. It deletes the executive's results and contact data **immediately** (Phase D3; this
+  was "within 24 hours"). Any check that hasn't finished stores nothing. They leave the counts
+  and any individual list at once; an already-published group summary stays frozen.
 - **Stop sharing my tier:** immediate. The individual entry disappears from the company view.
 - **Delete my data:** same as withdrawal, plus the encrypted address is removed immediately.
   The consent record keeps only the hash, decision and time, as evidence. **⚖ LEGAL REVIEW.**
@@ -498,6 +534,29 @@ Every outbound call from this feature is listed here. Anything not listed is not
 **Never sent** for this feature: the executive's name, the company's other data, scan
 results, or anything to Hunter.io, GitHub, SecurityTrails, Censys, search engines, social
 media or any other source.
+
+**Verified 2026-12-01 (Phase D3):**
+- **Hudson Rock:**
+  - The keyless endpoint is
+    `cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-email?email=`.
+  - Each `stealers[]` entry carries `date_compromised`, `computer_name`, `operating_system`,
+    `ip`, `malware_path`, `antiviruses`, `top_passwords` and `top_logins`.
+  - **Only `date_compromised` is kept** (as an infection count and dates).
+  - **⚖ Their ToS has no clause for the free tools.** Get written permission before
+    production, or use the paid API. Until then the flag
+    `exec_exposure.checks.hudsonrock_permission_confirmed: false` shows a "test use only"
+    warning in admin and in `check_setup`.
+- **HIBP v3:**
+  - Endpoints: `breachedaccount` (sensitive and retired breaches are never returned by it)
+    and `pasteaccount`.
+  - Errors: 401/403 → "Not checked: HIBP key rejected"; 429 honours `retry-after`, default
+    6 seconds.
+  - Plans are now "Core 1–5 / Pro / High RPM".
+  - **CC BY 4.0 attribution** is required on results shown to others; the results page
+    credits HIBP.
+  - Querying addresses not submitted by their owner, in order to contact or market to them,
+    is prohibited. Consented checks for the executive's own security are not named
+    explicitly: **⚖ legal review.**
 
 **⚖ LEGAL REVIEW / verify before build:**
 - HIBP's API terms and acceptable use for checking third parties' addresses with consent.

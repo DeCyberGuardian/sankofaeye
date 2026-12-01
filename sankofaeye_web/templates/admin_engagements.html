@@ -40,6 +40,11 @@
 {% if blockers %}
 <div class="alert alert-warning"><strong>E-mail sending is blocked:</strong> {{ blockers | join('; ') }}.</div>
 {% endif %}
+{% if checks_cfg.hudsonrock_enabled and not checks_cfg.hudsonrock_permission_confirmed %}
+<div class="alert alert-warning hudsonrock-permission"><strong>Hudson Rock written permission pending — test use only.</strong>
+  Their terms don't cover the free lookup for products. Set
+  <code>exec_exposure.checks.hudsonrock_permission_confirmed: true</code> once you have it in writing.</div>
+{% endif %}
 {% for e in errors %}
 <div class="alert alert-error">{{ e }}</div>
 {% endfor %}
@@ -126,6 +131,20 @@
         {% if r.counts.sending %} · sending {{ r.counts.sending }} <span class="muted">(if this doesn't clear, it becomes "send failed" after the stuck limit and can be retried)</span>{% endif %}
         {% if r.counts.send_failed %}<span style="color:var(--red);"> · send failed {{ r.counts.send_failed }}</span>{% endif %}
       </span>
+    </div>
+    <div class="check-counts" style="font-size:13px;margin:4px 0 8px;">
+      Checks: pending <strong>{{ r.counts.checks_pending }}</strong> · done <strong>{{ r.counts.checks_done }}</strong>
+      · failed <strong {% if r.counts.checks_failed %}style="color:var(--red);"{% endif %}>{{ r.counts.checks_failed }}</strong>
+      · group summary:
+      {% if r.summary %}<strong>published {{ r.summary.published_at.strftime('%Y-%m-%d') }}</strong> ({{ r.summary.state | replace('_', ' ') }}, fixed)
+      {% else %}not published ({{ r.summary_candidates }} eligible){% endif %}
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+      {% if r.counts.checks_failed %}{{ btn('exec_exposure.admin_retry_checks', e.id, csrf_token, 'Retry failed checks') }}{% endif %}
+      {% if not r.summary and r.status != 'revoked' %}
+      {{ btn('exec_exposure.admin_publish_summary', e.id, csrf_token, 'Publish group summary', disabled=not r.can_publish,
+             confirm='Publish the group summary now? It is published once and then stays fixed.') }}
+      {% endif %}
     </div>
     {% if r.status not in ('revoked', 'ended') %}
     <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:flex-start;">

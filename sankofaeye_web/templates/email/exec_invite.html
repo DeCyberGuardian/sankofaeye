@@ -12,4 +12,5 @@
 <p>&#9744; Share my risk level (not the details) with {{ company }}<br>
 <span style="color:#616161;font-size:13px;">You can tick this on the page that opens.</span></p>
 <p style="color:#616161;font-size:13px;">This link expires in {{ days }} days. <a href="{{ privacy_url }}">Privacy notice</a></p>
+{% if withdraw_url %}<p style="color:#616161;font-size:13px;">Don't want to be contacted about this? <a href="{{ withdraw_url }}">Withdraw and delete my address</a></p>{% endif %}
 </body></html>

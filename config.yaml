@@ -236,3 +236,14 @@ exec_exposure:
   contact_days: 7              # contact authorisation link lifetime
   global_code_fail_limit: 50   # > this many failed code entries (all accounts) in an hour pauses entry for an hour
   stuck_sending_minutes: 10    # "sending" longer than this → send_failed (admin retries; never auto-resent)
+  # Phase D3 checks (one consented work address per executive). HIBP_API_KEY comes from env.
+  checks:
+    hudsonrock_enabled: true                 # free Cavalier e-mail lookup (no key)
+    hudsonrock_permission_confirmed: false   # set true only once Hudson Rock has given written permission
+    hudsonrock_requests_per_minute: 10       # no published limit: stay conservative
+    hibp_enabled: false                      # HIBP breach + paste lookups (needs HIBP_API_KEY)
+    hibp_requests_per_minute: 10             # match the key's plan (Core 1 = 10)
+    aggregate_min: 3                         # group summary needs at least this many (never below 3)
+    results_detail_days: 30                  # detailed results deleted after this; tier kept until the end
+    stuck_check_minutes: 10                  # "running" longer than this → failed (admin retries)
+    summary_view_days: 30                    # company can view the frozen group summary this long after the end

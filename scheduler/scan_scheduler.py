@@ -273,6 +273,45 @@ def run_all_scheduled(app_instance):
                     log.error(f"[Scheduler] Failed: {domain} — {result.get('error')}")
 
 
+# ── Maintenance jobs (daily) ───────────────────────────────────────────────────
+
+DAY = 24 * 3600
+
+
+def run_exec_purge(app_instance) -> dict:
+    """Executive exposure retention: publish due group summaries, then purge expired
+    data (exec_service.purge_expired). Writes a purge_run audit event (counts only)."""
+    with app_instance.app_context():
+        import exec_service
+        out = exec_service.purge_expired()
+    log.info("[Scheduler] exec purge: " + " ".join(f"{k}={v}" for k, v in out.items()))
+    return out
+
+
+def maintenance_jobs() -> list:
+    """[(name, interval_seconds, fn)] — the executive purge only when the feature is on."""
+    from utils.billing_flag import exec_exposure_enabled
+    jobs = []
+    if exec_exposure_enabled():
+        jobs.append(("exec_purge", DAY, run_exec_purge))
+    return jobs
+
+
+def run_due_maintenance(app_instance, last_run: dict, now=None) -> list:
+    """Run each maintenance job whose interval has passed. Returns the names run."""
+    now = time.time() if now is None else now
+    ran = []
+    for name, interval, fn in maintenance_jobs():
+        if now - last_run.get(name, 0) >= interval:
+            try:
+                fn(app_instance)
+            except Exception as e:
+                log.error(f"[Scheduler] {name} failed: {type(e).__name__}")
+            last_run[name] = now
+            ran.append(name)
+    return ran
+
+
 # ── Entry point ────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
@@ -282,12 +321,14 @@ if __name__ == "__main__":
     sys.path.insert(0, os.path.join(BASE_DIR, "sankofaeye_web"))
     from app import app
 
-    # Run once immediately, then every hour
+    # Run once immediately, then every hour; maintenance jobs (daily) when due
+    _last_maintenance = {}
     while True:
         try:
             run_all_scheduled(app)
         except Exception as e:
             log.error(f"[Scheduler] Unexpected error: {e}")
+        run_due_maintenance(app, _last_maintenance)
 
         log.info("[Scheduler] Sleeping 1 hour until next check...")
         time.sleep(3600)

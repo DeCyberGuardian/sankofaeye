@@ -172,10 +172,63 @@ def define_models(db):
         acknowledged_at = db.Column(db.DateTime, nullable=True)
         acknowledged_by = db.Column(db.String(120), nullable=True)
 
+    # ── Phase D3 ──────────────────────────────────────────────
+
+    class ExecCheck(db.Model):
+        """
+        One check of one consenting executive's work address.
+        queued → running → done | failed (admin retries; never auto-rerun).
+        Results and tier are encrypted (EXEC_DATA_KEY); results are an allowlist only.
+        """
+        __tablename__ = "exec_checks"
+        id                       = db.Column(db.Integer, primary_key=True)
+        invite_id                = db.Column(db.Integer, db.ForeignKey("exec_invites.id"),
+                                             nullable=False, unique=True)
+        engagement_id            = db.Column(db.Integer, nullable=False, index=True)
+        status                   = db.Column(db.String(12), nullable=False, index=True)
+        queued_at                = db.Column(db.DateTime, nullable=False)
+        started_at               = db.Column(db.DateTime, nullable=True)
+        finished_at              = db.Column(db.DateTime, nullable=True)
+        attempts                 = db.Column(db.Integer, nullable=False, default=0)
+        last_error               = db.Column(db.String(240), nullable=True)   # redacted
+        results_enc              = db.Column(db.Text, nullable=True)
+        tier_enc                 = db.Column(db.Text, nullable=True)
+        partial                  = db.Column(db.Boolean, nullable=False, default=False)
+        detail_delete_after      = db.Column(db.DateTime, nullable=True)
+        results_token_hmac       = db.Column(db.String(64), nullable=True, unique=True)
+        results_token_expires_at = db.Column(db.DateTime, nullable=True)
+        results_emailed_at       = db.Column(db.DateTime, nullable=True)
+        results_email_error      = db.Column(db.String(120), nullable=True)
+
+    class ExecWithdrawToken(db.Model):
+        """Withdraw link in every executive e-mail (hash only; until the engagement ends)."""
+        __tablename__ = "exec_withdraw_tokens"
+        id         = db.Column(db.Integer, primary_key=True)
+        invite_id  = db.Column(db.Integer, db.ForeignKey("exec_invites.id"),
+                               nullable=False, index=True)
+        token_hmac = db.Column(db.String(64), nullable=False, unique=True)
+        expires_at = db.Column(db.DateTime, nullable=False)
+        created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    class ExecGroupSummary(db.Model):
+        """The company's group summary, published ONCE and then frozen (differencing
+        protection). Counts only; no personal data."""
+        __tablename__ = "exec_group_summaries"
+        id             = db.Column(db.Integer, primary_key=True)
+        engagement_id  = db.Column(db.Integer, nullable=False, unique=True)
+        published_at   = db.Column(db.DateTime, nullable=False)
+        trigger        = db.Column(db.String(16), nullable=False)   # admin / engagement_end
+        published_by   = db.Column(db.String(120), nullable=True)   # admin e-mail (operator staff)
+        state          = db.Column(db.String(12), nullable=False)   # shown / suppressed / too_few
+        counts_json    = db.Column(db.Text, nullable=True)          # {"low": n, ...} when shown
+        finished_count = db.Column(db.Integer, nullable=False, default=0)
+        partial        = db.Column(db.Boolean, nullable=False, default=False)
+
     return types.SimpleNamespace(
         Engagement=ExecEngagement, Member=ExecEngagementMember,
         DomainVerification=ExecDomainVerification, RedeemAttempt=ExecRedeemAttempt,
         Audit=ExecExposureAudit,
         Flow=ExecEngagementFlow, Contact=ExecContact, ContactRequest=ExecContactRequest,
         Invite=ExecInvite, Consent=ExecConsent, EmailLog=ExecEmailLog,
-        AdminAlert=ExecAdminAlert)
+        AdminAlert=ExecAdminAlert,
+        Check=ExecCheck, WithdrawToken=ExecWithdrawToken, GroupSummary=ExecGroupSummary)

@@ -21,4 +21,8 @@
   </div>
 </form>
 <p class="muted">If you choose "No thanks", {{ eng.company_name }} is not told; it only sees how many people haven't completed. This link can be used once. <a href="/exec/privacy">Privacy notice</a></p>
+<form method="POST" action="{{ url_for('exec_exposure.consent_withdraw', token=token) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <button type="submit" class="btn btn-secondary" style="font-size:13px;padding:6px 10px;">Withdraw and delete my address</button>
+</form>
 {% endblock %}

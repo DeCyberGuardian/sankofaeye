@@ -16,3 +16,6 @@ You'll see your own results. {{ company }} sees only a group summary, unless you
     (You can tick this on the page that opens.)
 
 This link expires in {{ days }} days. Privacy notice: {{ privacy_url }}
+{% if withdraw_url %}
+Don't want to be contacted about this? Withdraw and delete your address:
+{{ withdraw_url }}{% endif %}

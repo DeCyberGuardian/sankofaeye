@@ -65,13 +65,16 @@ def counts(eng_id) -> dict:
     m = _m()
     rows = m.Invite.query.filter_by(engagement_id=eng_id).all()
     st = [r.status for r in rows]
-    invited = sum(1 for s in st if s in ("sent", "consented", "declined"))
-    completed = sum(1 for s in st if s == "consented")      # D3: "checks done"
+    invited = sum(1 for s in st if s in ("sent", "consented", "declined", "withdrawn"))
+    checks = [c.status for c in m.Check.query.filter_by(engagement_id=eng_id)]
+    completed = checks.count("done")                         # D3: checks finished
     return {"invited": invited, "completed": completed, "not_completed": invited - completed,
             # operator-only operational counts (never shown to the company)
             "awaiting_authorisation": st.count("pending_authorisation"),
             "queued": st.count("queued"), "sending": st.count("sending"),
             "send_failed": st.count("send_failed"),
+            "checks_pending": checks.count("queued") + checks.count("running"),
+            "checks_done": completed, "checks_failed": checks.count("failed"),
             "total": sum(1 for s in st if s != "cancelled")}
 
 
@@ -218,7 +221,8 @@ def _invite_message(eng, inv, token):
                operator=op["name"], email=email,
                yes_url=exec_mailer.link(f"/exec/i/{token}?choice=yes"),
                no_url=exec_mailer.link(f"/exec/i/{token}?choice=no"),
-               privacy_url=exec_mailer.link("/exec/privacy"), days=days)
+               privacy_url=exec_mailer.link("/exec/privacy"), days=days,
+               withdraw_url=withdraw_link(inv, eng))
     return exec_mailer.build_message(
         email, INVITE_SUBJECT,
         render_template("email/exec_invite.txt", **ctx),
@@ -336,18 +340,458 @@ def start_sender(app, eng_id):
 
 
 def resume_on_start(app):
-    """App start: release stuck sends, then resume queued invites (never re-send)."""
+    """App start: release stuck sends / checks, then resume queued invites and checks
+    (never re-send, never re-run a check that was running)."""
     with app.app_context():
         m = _m()
         release_stuck()
+        release_stuck_checks()
         eng_ids = sorted({i.engagement_id for i in m.Invite.query.filter_by(status="queued")})
+        has_checks = m.Check.query.filter_by(status="queued").count() > 0
     for eng_id in eng_ids:
         start_sender(app, eng_id)
+    if has_checks:
+        start_checker(app)
     return eng_ids
 
 
-# ── D3 hook ───────────────────────────────────────────────────
+# ══ Phase D3: checks, results, withdraw, group summary, retention ══════════
+
+import json as _json                                    # noqa: E402
+
+from utils import exec_sources                          # noqa: E402
+
+RESULTS_SUBJECT = "Your results are ready"
+_checker_lock = threading.Lock()
+_checker_running = False
+
+
+def _checks():
+    return billing_flag.exec_check_settings()
+
+
+def _sh(value):
+    """Keyed hash for audit refs (never the value)."""
+    return _safe_hash(value)
+
 
 def on_consent(invite):
-    """Phase D3 runs the checks here. In D2 consent triggers no lookup."""
+    """Consent = Yes: queue ONE check of this one address (idempotent). Decline or no
+    reply never reaches here."""
+    m, db = _m(), _db()
+    if invite.status != "consented":
+        return None
+    if m.Check.query.filter_by(invite_id=invite.id).first():
+        return None
+    db.session.add(m.Check(invite_id=invite.id, engagement_id=invite.engagement_id,
+                           status="queued", queued_at=core.utcnow()))
+    audit("check_queued", "system", f"invite:{invite.id}", invite.engagement_id, "ok")
+    db.session.commit()
+    start_checker(current_app._get_current_object())
+    return True
+
+
+def release_stuck_checks(eng_id=None) -> int:
+    """'running' longer than the limit → failed (admin retries; never auto-rerun)."""
+    m, db = _m(), _db()
+    limit = core.utcnow() - timedelta(minutes=_checks()["stuck_check_minutes"])
+    q = m.Check.query.filter(m.Check.status == "running", m.Check.started_at < limit)
+    if eng_id is not None:
+        q = q.filter(m.Check.engagement_id == eng_id)
+    n = 0
+    for c in q.all():
+        c.status, c.last_error, n = "failed", "interrupted; not re-run automatically", n + 1
+    if n:
+        audit("checks_interrupted", "system", engagement_id=eng_id, outcome=str(n))
+        db.session.commit()
+    return n
+
+
+def run_checks(sleep=None) -> dict:
+    """Run every queued check (one at a time, so source rate limits are global)."""
+    m, db = _m(), _db()
+    summary = {"done": 0, "failed": 0}
+    release_stuck_checks()
+    while True:
+        c = m.Check.query.filter_by(status="queued").order_by(m.Check.id).first()
+        if not c:
+            break
+        now = core.utcnow()
+        claimed = (m.Check.query.filter_by(id=c.id, status="queued")
+                   .update({"status": "running", "started_at": now,
+                            "attempts": (c.attempts or 0) + 1}, synchronize_session=False))
+        db.session.commit()                    # claim committed before any network call
+        if claimed != 1:
+            continue
+        try:
+            outcome = _run_one(c.id, sleep)
+        except Exception as e:
+            outcome = "failed"
+            _fail_check(c.id, exec_sources._safe_error(e))
+        if outcome in summary:
+            summary[outcome] += 1
+    return summary
+
+
+def _fail_check(check_id, reason):
+    m, db = _m(), _db()
+    db.session.rollback()
+    reason = core.redact(reason, limit=200)
+    (m.Check.query.filter_by(id=check_id, status="running")
+     .update({"status": "failed", "last_error": reason}, synchronize_session=False))
+    c = db.session.get(m.Check, check_id)
+    audit("check_failed", "system", f"check:{check_id}", c.engagement_id if c else None,
+          "failed", reason)
+    db.session.commit()
+    _console(f"check failed: check={check_id} error={reason}")
+
+
+def _source_outcomes(results) -> str:
+    return " ".join(f"{k}={'ok' if v.get('status') == 'ok' else 'not_checked'}"
+                    for k, v in sorted((results.get("sources") or {}).items()))
+
+
+def _run_one(check_id, sleep=None) -> str:
+    m, db = _m(), _db()
+    c = db.session.get(m.Check, check_id)
+    inv = db.session.get(m.Invite, c.invite_id) if c else None
+    if not inv or inv.status != "consented" or not inv.email_enc:
+        if c:                                      # withdrawn / cancelled meanwhile
+            db.session.delete(c)
+            db.session.commit()
+        return "skipped"
+    if not exec_crypto.data_key_configured():
+        _fail_check(check_id, "EXEC_DATA_KEY not set")
+        return "failed"
+    email = exec_crypto.decrypt(inv.email_enc)
+    audit("check_started", "system", f"check:{check_id}", c.engagement_id, "ok")
+    db.session.commit()
+    results, transient = exec_sources.run_all(email, _checks(), sleep)
+    # Re-read: a withdrawal during the lookup wins — store nothing.
+    db.session.expire_all()
+    c = db.session.get(m.Check, check_id)
+    inv = db.session.get(m.Invite, inv.id)
+    if not c or not inv or inv.status != "consented":
+        if c:
+            db.session.delete(c)
+        db.session.commit()
+        return "skipped"
+    if transient:
+        reasons = "; ".join(f"{k}: {v.get('reason')}" for k, v in results["sources"].items()
+                            if v.get("status") == "failed")
+        _fail_check(check_id, reasons)
+        return "failed"
+    now = core.utcnow()
+    tier, partial = core.assess_tier(results, now.date())
+    results["checked_at"] = now.strftime("%Y-%m-%d")
+    c.results_enc = exec_crypto.encrypt(_json.dumps(results))
+    c.tier_enc = exec_crypto.encrypt(tier)
+    c.partial, c.status, c.finished_at, c.last_error = partial, "done", now, None
+    c.detail_delete_after = now + timedelta(days=_checks()["results_detail_days"])
+    audit("check_finished", "system", f"check:{check_id}", c.engagement_id, "ok",
+          _source_outcomes(results))
+    db.session.commit()
+    _console(f"check done: check={check_id} engagement={c.engagement_id}")
+    send_results_email(c)
+    return "done"
+
+
+def start_checker(app):
+    """One background checker per process (inline when EXEC_CHECK_INLINE, e.g. tests)."""
+    global _checker_running
+    if app.config.get("EXEC_CHECK_INLINE"):
+        return run_checks()
+    with _checker_lock:
+        if _checker_running:
+            return None
+        _checker_running = True
+
+    def run():
+        global _checker_running
+        try:
+            while True:
+                with app.app_context():
+                    try:
+                        run_checks()
+                    except Exception as e:
+                        _console(f"checker error: {exec_mailer.describe_error(e)}")
+                    with _checker_lock:
+                        if not _m().Check.query.filter_by(status="queued").count():
+                            _checker_running = False
+                            return
+        finally:
+            with _checker_lock:
+                _checker_running = False
+    threading.Thread(target=run, daemon=True, name="exec-checker").start()
     return None
+
+
+def retry_failed_checks(eng_id) -> int:
+    m, db = _m(), _db()
+    release_stuck_checks(eng_id)
+    n = 0
+    for c in m.Check.query.filter_by(engagement_id=eng_id, status="failed"):
+        c.status, n = "queued", n + 1
+    db.session.commit()
+    return n
+
+
+def retry_results_emails(eng_id) -> int:
+    m = _m()
+    n = 0
+    for c in m.Check.query.filter_by(engagement_id=eng_id, status="done",
+                                     results_emailed_at=None):
+        ok, _ = send_results_email(c)
+        n += 1 if ok else 0
+    return n
+
+
+# ── tokens + e-mails ──────────────────────────────────────────
+
+def withdraw_link(inv, eng) -> str:
+    """A fresh withdraw token (hash stored) valid until the engagement ends."""
+    m, db = _m(), _db()
+    token = core.new_token()
+    db.session.add(m.WithdrawToken(invite_id=inv.id, token_hmac=core.token_hash(token, "withdraw"),
+                                   expires_at=eng.ends_at))
+    return exec_mailer.link(f"/exec/w/{token}")
+
+
+def send_results_email(c) -> tuple:
+    """'Your results are ready' + private link (expires at engagement end) + withdraw link.
+    No findings in the e-mail. A failure leaves no live results link."""
+    m, db = _m(), _db()
+    inv = db.session.get(m.Invite, c.invite_id)
+    eng = db.session.get(m.Engagement, c.engagement_id)
+    if not inv or not eng or not inv.email_enc:
+        return False, "no recipient"
+    blockers = exec_mailer.sending_blockers()
+    if blockers:
+        c.results_email_error = "blocked"
+        db.session.commit()
+        return False, "blocked: " + "; ".join(blockers)
+    per_min = max(1, billing_flag.exec_settings()["emails_per_minute"])
+    while len(_sent_last_minute(eng.id, core.utcnow())) >= per_min:
+        time.sleep(1)
+    token = core.new_token()
+    c.results_token_hmac = core.token_hash(token, "results")
+    c.results_token_expires_at = eng.ends_at
+    op = billing_flag.operator_settings()
+    ctx = dict(name=exec_crypto.decrypt(inv.name_enc) or "there", company=eng.company_name,
+               operator=op["name"], url=exec_mailer.link(f"/exec/r/{token}"),
+               withdraw_url=withdraw_link(inv, eng), ends=eng.ends_at.strftime("%d %B %Y"),
+               privacy_url=exec_mailer.link("/exec/privacy"))
+    msg = exec_mailer.build_message(
+        exec_crypto.decrypt(inv.email_enc), RESULTS_SUBJECT,
+        render_template("email/exec_results.txt", **ctx),
+        render_template("email/exec_results.html", **ctx))
+    ok, err = exec_mailer.send(msg)
+    _log(eng.id, "results", inv.email_hmac, ok, err)
+    if ok:
+        c.results_emailed_at, c.results_email_error = core.utcnow(), None
+    else:
+        c.results_token_hmac, c.results_email_error = None, (err or "failed")[:120]
+    audit("results_emailed", "system", f"check:{c.id}", eng.id, "sent" if ok else "failed")
+    db.session.commit()
+    return ok, err
+
+
+def check_for_results_token(token):
+    """(check, invite, engagement) for a live results link, else (None, None, None)."""
+    m, db = _m(), _db()
+    try:
+        c = m.Check.query.filter_by(results_token_hmac=core.token_hash(token, "results")).first()
+    except core.PepperMissing:
+        return None, None, None
+    if not c or c.status != "done" or not c.results_token_expires_at \
+            or core.utcnow() >= c.results_token_expires_at:
+        return None, None, None
+    inv = db.session.get(m.Invite, c.invite_id)
+    eng = db.session.get(m.Engagement, c.engagement_id)
+    if not inv or inv.status != "consented" or not eng or eng.revoked_at \
+            or core.utcnow() >= eng.ends_at:           # the link ends with the engagement
+        return None, None, None
+    return c, inv, eng
+
+
+def invite_for_withdraw_token(token):
+    m, db = _m(), _db()
+    try:
+        t = m.WithdrawToken.query.filter_by(token_hmac=core.token_hash(token, "withdraw")).first()
+    except core.PepperMissing:
+        return None
+    if not t or core.utcnow() >= t.expires_at:
+        return None
+    inv = db.session.get(m.Invite, t.invite_id)
+    eng = db.session.get(m.Engagement, inv.engagement_id) if inv else None
+    if not eng or core.utcnow() >= eng.ends_at:
+        return None
+    return inv if inv.status != "withdrawn" and inv.email_enc else None
+
+
+def decrypt_results(c) -> dict:
+    return _json.loads(exec_crypto.decrypt(c.results_enc)) if c.results_enc else {}
+
+
+def tier_of(c) -> str:
+    return exec_crypto.decrypt(c.tier_enc) if c.tier_enc else core.NOT_ASSESSED
+
+
+def consent_for(inv):
+    return _m().Consent.query.filter_by(invite_id=inv.id).first()
+
+
+def set_sharing(inv, share: bool):
+    con = consent_for(inv)
+    if con and con.decision == "consented":
+        con.share_tier = bool(share)
+        audit("sharing_changed", "executive", f"invite:{inv.id}", inv.engagement_id, "ok")
+        _db().session.commit()
+
+
+# ── withdraw (immediate deletion) ─────────────────────────────
+
+def withdraw(inv, via) -> None:
+    """Delete this executive's results and contact data now. The consent record keeps
+    only the decision and time as evidence; counts update at once."""
+    m, db = _m(), _db()
+    m.Check.query.filter_by(invite_id=inv.id).delete(synchronize_session=False)
+    m.WithdrawToken.query.filter_by(invite_id=inv.id).delete(synchronize_session=False)
+    inv.email_enc, inv.name_enc = "", None
+    inv.status, inv.token_hmac, inv.token_expires_at = "withdrawn", None, None
+    con = consent_for(inv)
+    if con:
+        con.decision, con.share_tier = "withdrawn", False
+    else:
+        db.session.add(m.Consent(invite_id=inv.id, decision="withdrawn", share_tier=False,
+                                 notice_version=core.NOTICE_VERSION, decided_at=core.utcnow()))
+    audit("withdrawn", "executive", f"invite:{inv.id}", inv.engagement_id, "ok", f"via={via}")
+    db.session.commit()
+
+
+# ── company view (the ONLY reader of results for the company) ─
+
+def _finished(eng_id):
+    """[(check, invite, consent)] for finished checks of consenting executives."""
+    m = _m()
+    out = []
+    for c in m.Check.query.filter_by(engagement_id=eng_id, status="done"):
+        inv = _db().session.get(m.Invite, c.invite_id)
+        con = consent_for(inv) if inv else None
+        if inv and inv.status == "consented" and con and con.decision == "consented":
+            out.append((c, inv, con))
+    return out
+
+
+def summary_candidates(eng_id) -> list:
+    """Tiers of finished, NOT-sharing executives (opted-in people are shown individually
+    and excluded). 'Not assessed' is never counted."""
+    return [t for t in (tier_of(c) for c, _i, con in _finished(eng_id) if not con.share_tier)
+            if t in core.TIER_ORDER]
+
+
+def can_publish(eng_id) -> bool:
+    return (_m().GroupSummary.query.filter_by(engagement_id=eng_id).first() is None
+            and len(summary_candidates(eng_id)) >= _checks()["aggregate_min"])
+
+
+def publish_summary(eng_id, trigger, by=None):
+    """Publish the group summary ONCE; afterwards it is frozen."""
+    m, db = _m(), _db()
+    existing = m.GroupSummary.query.filter_by(engagement_id=eng_id).first()
+    if existing:
+        return existing
+    tiers = summary_candidates(eng_id)
+    partial = any(c.partial for c, _i, con in _finished(eng_id) if not con.share_tier)
+    if len(tiers) < _checks()["aggregate_min"]:
+        state, counts_json = "too_few", None
+    elif len(set(tiers)) == 1:
+        state, counts_json = "suppressed", None
+    else:
+        state = "shown"
+        counts_json = _json.dumps({t: tiers.count(t) for t in core.TIER_ORDER})
+    row = m.GroupSummary(engagement_id=eng_id, published_at=core.utcnow(), trigger=trigger,
+                         published_by=by, state=state, counts_json=counts_json,
+                         finished_count=len(tiers), partial=partial)
+    db.session.add(row)
+    audit("summary_published", "operator" if trigger == "admin" else "system", by, eng_id,
+          state, f"trigger={trigger}")
+    db.session.commit()
+    return row
+
+
+def company_view(eng_id) -> dict:
+    """Counts; individual tiers for executives who chose to share; and the group
+    summary only once published (then frozen). Never breach names or details."""
+    m = _m()
+    shared = []
+    for c, inv, con in _finished(eng_id):
+        if con.share_tier:
+            shared.append({"email": exec_crypto.decrypt(inv.email_enc),
+                           "tier": core.TIER_LABELS.get(tier_of(c), "Not assessed"),
+                           "partial": bool(c.partial)})
+    shared.sort(key=lambda x: x["email"])
+    s = m.GroupSummary.query.filter_by(engagement_id=eng_id).first()
+    summary = None
+    if s:
+        summary = {"state": s.state, "published_at": s.published_at,
+                   "finished": s.finished_count, "partial": s.partial,
+                   "counts": [(core.TIER_LABELS[t], n) for t, n in
+                              _json.loads(s.counts_json).items()] if s.counts_json else []}
+    return {"counts": counts(eng_id), "shared": shared, "summary": summary,
+            "aggregate_min": _checks()["aggregate_min"]}
+
+
+# ── retention ─────────────────────────────────────────────────
+
+def publish_due_summaries(now=None) -> int:
+    """Engagements that ended (not revoked) get their summary published automatically."""
+    m = _m()
+    now = now or core.utcnow()
+    n = 0
+    for e in m.Engagement.query.filter(m.Engagement.ends_at <= now,
+                                       m.Engagement.revoked_at.is_(None)):
+        if not m.GroupSummary.query.filter_by(engagement_id=e.id).first():
+            publish_summary(e.id, "engagement_end")
+            n += 1
+    return n
+
+
+def purge_expired(now=None) -> dict:
+    """Retention per the plan doc §10 (run daily by the scheduler):
+      * detailed results deleted 30 days after the check (the tier is kept);
+      * at engagement end (or revocation): tiers, checks, addresses, names and tokens
+        deleted — after the frozen group summary is published (counts only);
+      * expired withdraw tokens deleted 30 days after expiry.
+    Consent records and the audit log are kept (legal review)."""
+    m, db = _m(), _db()
+    now = now or core.utcnow()
+    out = {"summaries": publish_due_summaries(now), "details": 0, "engagements": 0,
+           "tokens": 0}
+    for c in m.Check.query.filter(m.Check.detail_delete_after <= now,
+                                  m.Check.results_enc.isnot(None)):
+        c.results_enc, out["details"] = None, out["details"] + 1
+    closed = m.Engagement.query.filter(
+        (m.Engagement.ends_at <= now) | (m.Engagement.revoked_at.isnot(None))).all()
+    for e in closed:
+        invs = m.Invite.query.filter_by(engagement_id=e.id).all()
+        touched = False
+        for inv in invs:
+            if m.Check.query.filter_by(invite_id=inv.id).delete(synchronize_session=False):
+                touched = True
+            m.WithdrawToken.query.filter_by(invite_id=inv.id).delete(synchronize_session=False)
+            if inv.email_enc or inv.name_enc or inv.token_hmac:
+                inv.email_enc, inv.name_enc, inv.token_hmac = "", None, None
+                touched = True
+        contact = m.Contact.query.filter_by(engagement_id=e.id).first()
+        if contact and (contact.email_enc or contact.name_enc):
+            contact.email_enc, contact.name_enc = "", None
+            contact.status_token_hmac = None if e.revoked_at else contact.status_token_hmac
+            touched = True
+        out["engagements"] += 1 if touched else 0
+    out["tokens"] = m.WithdrawToken.query.filter(
+        m.WithdrawToken.expires_at <= now - timedelta(days=30)).delete(synchronize_session=False)
+    audit("purge_run", "system", None, None, "ok",
+          " ".join(f"{k}={v}" for k, v in out.items()))
+    db.session.commit()
+    return out

@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<html><body style="font-family:Arial,Helvetica,sans-serif;color:#212121;line-height:1.55;max-width:560px;">
+<p>Hi {{ name }},</p>
+<p>Your results from the executive exposure check for <strong>{{ company }}</strong> are ready. They are private to you.</p>
+<p><a href="{{ url }}" style="display:inline-block;background:#008080;color:#ffffff;padding:10px 16px;border-radius:5px;text-decoration:none;font-weight:bold;">View my results</a></p>
+<p style="color:#616161;font-size:13px;">This link works until {{ ends }}. Please don't forward it.</p>
+<p style="color:#616161;font-size:13px;"><a href="{{ withdraw_url }}">Withdraw and delete my results and address</a> · <a href="{{ privacy_url }}">Privacy notice</a></p>
+<p>{{ operator }}</p>
+</body></html>

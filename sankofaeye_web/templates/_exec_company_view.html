@@ -1,0 +1,41 @@
+{# Company view of an engagement (svc.company_view). Counts; individual levels only for
+   executives who chose to share; the group summary only once published (then frozen).
+   Never breach names, dates or details. Uses inline classes from either base template. #}
+<div class="exec-company-view">
+  <div class="counts" style="display:flex;gap:12px;flex-wrap:wrap;margin:12px 0;">
+    <div class="count"><b>{{ view.counts.invited }}</b> invited</div>
+    <div class="count"><b>{{ view.counts.completed }}</b> checks finished</div>
+    <div class="count"><b>{{ view.counts.not_completed }}</b> not completed</div>
+  </div>
+  <p class="muted" style="font-size:13px;">"Not completed" includes anyone who hasn't replied,
+    who chose not to take part, who withdrew, or whose check hasn't finished; these are never
+    distinguished.</p>
+
+  <h3 style="margin-top:18px;">Group summary</h3>
+  {% set s = view.summary %}
+  {% if not s %}
+  <p class="group-summary-pending">The group summary is published once, when the engagement
+    ends (or earlier by {{ 'your account manager' }}), and then stays fixed. Until then only the
+    counts above are shown.</p>
+  {% elif s.state == 'shown' %}
+  <p class="group-summary">Risk levels of the {{ s.finished }} executives in the summary
+    (published {{ s.published_at.strftime('%d %B %Y') }}, fixed):
+    {% for label, n in s.counts %}<strong>{{ label }}</strong> {{ n }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+  {% if s.partial %}<p class="muted" style="font-size:13px;">Some checks could not use every source, so some levels are based on fewer sources.</p>{% endif %}
+  {% elif s.state == 'suppressed' %}
+  <p class="group-summary">Group results are hidden to protect individuals (everyone in the
+    summary is at the same level).</p>
+  {% else %}
+  <p class="group-summary">Not enough executives finished for a group summary (at least
+    {{ view.aggregate_min }} are needed), so none is shown.</p>
+  {% endif %}
+
+  {% if view.shared %}
+  <h3 style="margin-top:18px;">Executives who chose to share their level</h3>
+  <ul class="shared-tiers">
+    {% for x in view.shared %}<li>{{ x.email }}: <strong>{{ x.tier }}</strong>{% if x.partial %} (some sources not checked){% endif %}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  <p class="muted" style="font-size:12px;">Levels are a prompt to act on account security,
+    not a judgement of any individual.</p>
+</div>

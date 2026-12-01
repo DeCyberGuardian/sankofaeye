@@ -1,0 +1,11 @@
+{% extends "exec_token_base.html" %}
+{% block title %}Withdraw{% endblock %}
+{% block content %}
+<h1>Withdraw and delete</h1>
+<p>This immediately deletes your results and your address, stops any check that hasn't
+  finished, and removes you from your company's figures. Nothing more will be sent to you.</p>
+<form method="POST" action="{{ action }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <div class="actions"><button type="submit" class="btn btn-danger">Withdraw and delete</button></div>
+</form>
+{% endblock %}

@@ -44,7 +44,8 @@ def m(app, db, monkeypatch):
     app.config["EXEC_SEND_INLINE"] = True
 
     def wipe():
-        for model in (models.Consent, models.EmailLog, models.AdminAlert, models.Invite,
+        for model in (models.Check, models.WithdrawToken, models.GroupSummary,
+                      models.Consent, models.EmailLog, models.AdminAlert, models.Invite,
                       models.ContactRequest, models.Contact, models.Flow, models.Member,
                       models.DomainVerification, models.RedeemAttempt, models.Audit,
                       models.Engagement):
@@ -645,7 +646,8 @@ def test_consent_records_time_version_iphash_and_share(m, outbox, make_user, cli
     assert c.decision == "consented" and c.share_tier is True
     assert c.notice_version == core.NOTICE_VERSION and c.decided_at
     assert c.ip_hash and len(c.ip_hash) == 64 and "127.0.0.1" not in c.ip_hash
-    assert svc.counts(m.Engagement.query.one().id)["completed"] == 1
+    # D3: "completed" means the check finished; consent alone doesn't count
+    assert svc.counts(m.Engagement.query.one().id)["completed"] == 0
 
 
 def test_consent_requires_csrf(m, outbox, make_user, client_for):
@@ -725,7 +727,7 @@ def test_self_service_batch_requires_dns_recheck(m, outbox, make_user, client_fo
                                                   "executives": "\n".join(EXECS)})
     assert sorted(x["To"] for x in outbox.invites()) == sorted(EXECS)
     page = co.get("/exec/engagement").get_data(as_text=True)
-    assert "Invited <strong>3</strong>" in page
+    assert "<b>3</b> invited" in page
     for e in EXECS:
         assert e not in page                           # company never sees who
 

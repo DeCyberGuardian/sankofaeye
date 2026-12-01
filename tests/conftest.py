@@ -84,6 +84,19 @@ from app import (app as flask_app, db as _db, User, ScanJob, ScanAudit,  # noqa:
                  AlertEmailToken, MonitoredDomain)
 
 flask_app.config["TESTING"] = True
+# Executive checks run inline (no background thread leaking between tests).
+flask_app.config["EXEC_CHECK_INLINE"] = True
+
+
+@pytest.fixture(autouse=True)
+def _no_source_network(monkeypatch):
+    """Executive-check sources never reach the network in tests; tests that need a
+    response patch utils.exec_sources._get themselves."""
+    from utils import exec_sources
+
+    def _blocked(*_a, **_k):
+        raise ConnectionError("network disabled in tests")
+    monkeypatch.setattr(exec_sources, "_get", _blocked)
 flask_app.config["SCAN_OUTPUT_DIR"] = os.path.join(_TMP, "output")
 os.makedirs(flask_app.config["SCAN_OUTPUT_DIR"], exist_ok=True)
 

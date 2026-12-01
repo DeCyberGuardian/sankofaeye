@@ -250,3 +250,40 @@ and never fails the scan.
 >   public code. Do not republish matched code.
 > - **SecurityTrails:** check plan terms (the free tier may be non-commercial) and the monthly
 >   quota for your plan.
+
+# Data Sources: Executive exposure check (`utils/exec_sources.py`, Phase D3)
+
+These checks cover **one consented work address per executive** and run only after that
+executive says Yes. Nothing else is sent: no name, company data or scan results. Fetched
+and verified on 2026-12-01.
+
+| | Hudson Rock Cavalier (free OSINT) | Have I Been Pwned v3 |
+|---|---|---|
+| Endpoint | `https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-email?email=<address>` | `https://haveibeenpwned.com/api/v3/breachedaccount/<address>?truncateResponse=false` and `/api/v3/pasteaccount/<address>` |
+| API key | None | `HIBP_API_KEY` (env), paid Core plan or higher, sent as `hibp-api-key`; an accurate `user-agent` is required |
+| Enabled by | `exec_exposure.checks.hudsonrock_enabled` | `exec_exposure.checks.hibp_enabled` **and** the key set |
+| Returned (examples) | `message`, `total_corporate_services`, `total_user_services`, and `stealers[]`, each with `date_compromised`, `computer_name`, `operating_system`, `ip`, `malware_path`, `antiviruses`, `top_passwords`, `top_logins` | Breaches: `Name`, `Title`, `BreachDate`, `DataClasses`, `Description`, `PwnCount`, `IsSensitive`, … Pastes: `Source`, `Id`, `Title`, `Date`, `EmailCount` |
+| **Kept (allowlist, applied on receipt)** | Infection **count** and **dates** (`date_compromised`) only | Breaches: name, date, data classes. **Sensitive breaches: a count only** (never returned by this endpoint in practice). Pastes: source and date |
+| **Dropped unread** | Passwords, logins, computer name, OS, IP, antivirus, file paths, message, service counts | Description, PwnCount, logo, flags, paste id and title, everything else |
+| Rate limit | Not published; we pace with `hudsonrock_requests_per_minute` (default 10) | Per plan (Core 1 = 10/min); we pace with `hibp_requests_per_minute`. 429 waits for `retry-after` (default 6 s) once |
+| Errors | Timeout or HTTP error: the check is **failed** and retryable | 401/403: "Not checked: HIBP key rejected". 404: none found ("not proof"). 429 or 5xx: failed and retryable |
+| Storage | Encrypted with `EXEC_DATA_KEY`; details deleted after 30 days | same |
+
+**Terms (⚖ legal review):**
+- **Hudson Rock:**
+  - Their ToS (https://www.hudsonrock.com/tos) has no clause for the free tools.
+  - Using their content needs "prior written permission", and access can be ended at any
+    time.
+  - **Get written permission before production use**, or use the paid Cavalier API.
+  - `exec_exposure.checks.hudsonrock_permission_confirmed` stays `false` until then; admin
+    and `check_setup.py` show "test use only".
+- **HIBP** (https://haveibeenpwned.com/TermsOfUse):
+  - Data is CC BY 4.0, so results shown to others need visible attribution. The results page
+    credits HIBP.
+  - Prohibited: querying addresses not submitted by their owner, in order to contact or
+    market to them; and reselling or sharing the key.
+  - Consented checks for the executive's own account security are not named explicitly.
+    Confirm in the legal review.
+
+**Logging:** source errors go through `redact()` (addresses, tokens, IPs and the key
+removed), and any embedded response body is cut off before storage or logging.

@@ -36,7 +36,8 @@ def m(app, db):
     models = app.config["EXEC_MODELS"]
 
     def wipe():
-        for model in (models.Consent, models.EmailLog, models.AdminAlert, models.Invite,
+        for model in (models.Check, models.WithdrawToken, models.GroupSummary,
+                      models.Consent, models.EmailLog, models.AdminAlert, models.Invite,
                       models.ContactRequest, models.Contact, models.Flow,
                       models.Member, models.DomainVerification, models.RedeemAttempt,
                       models.Audit, models.Engagement):
