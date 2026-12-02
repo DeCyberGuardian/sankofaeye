@@ -50,10 +50,12 @@ def _check_csrf():
 
 
 def panel(user) -> dict:
-    """Context for the dashboard's "Email check" tab."""
+    """Context for the dashboard's "Email check" tab, including the outcome of the last
+    click (shown once, inside the tab — never only at the top of the page)."""
     return {"latest": svc.self_check_latest(user), "quota": svc.self_check_quota(user),
             "csrf_token": _csrf_token(), "prefill": user.email,
-            "notice_version": svc.SELF_NOTICE_VERSION}
+            "notice_version": svc.SELF_NOTICE_VERSION,
+            "outcome": session.pop("email_check_outcome", None)}
 
 
 @email_check_bp.route("/email-check", methods=["GET", "POST"])
@@ -61,8 +63,8 @@ def panel(user) -> dict:
 def request_check():
     if request.method == "POST":
         _check_csrf()
-        ok, msg = svc.request_self_check(current_user, request.form.get("address", ""))
-        flash(msg, "success" if ok else "error")
+        ok, code, msg = svc.request_self_check(current_user, request.form.get("address", ""))
+        session["email_check_outcome"] = {"ok": ok, "code": code, "message": msg}
     return redirect(url_for("scan.dashboard", tab="email"))
 
 

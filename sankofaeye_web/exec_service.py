@@ -831,28 +831,29 @@ def _self_now():
     return core.utcnow()
 
 
+def _period_start(days, now=None):
+    """Start of the current period: 00:00 UTC today, minus (days - 1) days."""
+    now = now or _self_now()
+    return now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=days - 1)
+
+
 def self_check_runs_in_period(user, days, now=None) -> int:
+    """Checks this user RAN (pressed "Run the check") in the current UTC period."""
     m = _m()
-    since = (now or _self_now()) - timedelta(days=days)
     return m.SelfCheck.query.filter(m.SelfCheck.user_id == user.id,
                                     m.SelfCheck.confirmed_at.isnot(None),
-                                    m.SelfCheck.confirmed_at > since).count()
+                                    m.SelfCheck.confirmed_at >= _period_start(days, now)).count()
 
 
 def self_check_quota(user):
-    """{"limit", "days", "used", "next"}; limit None = unlimited (admins)."""
+    """{"limit", "days", "used", "next", "exhausted"}; limit None = unlimited (admins).
+    Periods follow UTC days, so a daily allowance resets at 00:00 UTC."""
     from utils import plans
     limit, days = plans.email_check_limit(user)
     used = self_check_runs_in_period(user, days) if limit is not None else 0
-    nxt = None
-    if limit is not None and used >= limit:
-        m = _m()
-        oldest = (m.SelfCheck.query.filter(m.SelfCheck.user_id == user.id,
-                                           m.SelfCheck.confirmed_at.isnot(None),
-                                           m.SelfCheck.confirmed_at > _self_now() - timedelta(days=days))
-                  .order_by(m.SelfCheck.confirmed_at).first())
-        nxt = oldest.confirmed_at + timedelta(days=days) if oldest else None
-    return {"limit": limit, "days": days, "used": used, "next": nxt}
+    exhausted = limit is not None and used >= limit
+    nxt = _period_start(days) + timedelta(days=days) if exhausted else None
+    return {"limit": limit, "days": days, "used": used, "next": nxt, "exhausted": exhausted}
 
 
 def _recent_check_of(email_hmac, now=None):
@@ -887,26 +888,45 @@ def _send_self_link(row, address, token, requester, kind="confirm") -> tuple:
     return ok, err
 
 
+# Outcome codes (logged as "[email-check] refused: <code>", never the address)
+REFUSALS = {
+    "invalid_address": "Enter one valid email address.",
+    "not_configured": "Email checks aren't available right now (email is not configured).",
+    "address_daily_cap": "3 links have already been sent to this address today. "
+                         "Try again tomorrow (00:00 UTC).",
+    "pending_cap": "You have 5 unused links pending. Use one, or wait for them to expire "
+                   "(after 24 hours), before requesting another.",
+    "daily_limit": "You've used today's check(s). More available tomorrow (00:00 UTC).",
+    "send_failed": "The email couldn't be sent. Please try again later.",
+}
+
+
+def _refuse(code) -> tuple:
+    print(f"[email-check] refused: {code}", file=sys.stderr, flush=True)
+    return False, code, REFUSALS[code]
+
+
 def request_self_check(user, address) -> tuple:
-    """(ok, message). Sends a single-use link to `address`; nothing is looked up yet."""
+    """(ok, code, message). Sends a single-use link to `address`; nothing is looked up yet.
+    codes: link_sent, results_resent, or a REFUSALS key."""
     m, db = _m(), _db()
     address = str(address or "").strip().lower()
     if not _ADDR_RE.match(address) or len(address) > 254:
-        return False, "Enter one valid e-mail address."
+        return _refuse("invalid_address")
     if exec_mailer.sending_blockers() or not exec_crypto.data_key_configured():
-        return False, "Email checks are not available right now."
+        return _refuse("not_configured")
     now = _self_now()
     ehash = core.email_hash(address)
+    masked = mask_email(address)
     # anti-spam: links to one address per day (all requesters), pending links per user
     if m.SelfCheck.query.filter(m.SelfCheck.email_hmac == ehash,
                                 m.SelfCheck.created_at > now - timedelta(days=1)).count() \
             >= SELF_MAX_LINKS_PER_ADDRESS_DAY:
-        return False, "Too many links have been sent to that address today. Try again tomorrow."
+        return _refuse("address_daily_cap")
     if m.SelfCheck.query.filter(m.SelfCheck.user_id == user.id, m.SelfCheck.status == "pending",
                                 m.SelfCheck.expires_at > now).count() >= SELF_MAX_PENDING:
-        return False, (f"You have {SELF_MAX_PENDING} unused links waiting. Use or let one "
-                       "expire (24 hours) before requesting another.")
-    # same address checked in the last 7 days → point to (re-send) those results
+        return _refuse("pending_cap")
+    # same address checked in the last 7 days → re-send its results link (no allowance used)
     recent = _recent_check_of(ehash, now)
     if recent:
         token = core.new_token()
@@ -919,13 +939,15 @@ def request_self_check(user, address) -> tuple:
         audit("selfcheck_resent", "user", f"user:{user.id}", None, "sent" if ok else "failed")
         db.session.commit()
         if not ok:
-            return False, "The e-mail could not be sent. Try again later."
-        return True, (f"{address} was checked on {recent.confirmed_at:%d %B %Y}. Addresses can "
-                      f"be re-checked once every {SELF_SAME_ADDRESS_DAYS} days, so we've e-mailed "
-                      "the link to those results to that address instead.")
-    q = self_check_quota(user)
-    if q["limit"] is not None and q["used"] >= q["limit"]:
-        return False, _quota_message(q)
+            return _refuse("send_failed")
+        print("[email-check] results link re-sent (checked in the last 7 days)",
+              file=sys.stderr, flush=True)
+        return True, "results_resent", (
+            f"This address was checked in the last {SELF_SAME_ADDRESS_DAYS} days "
+            f"(on {recent.confirmed_at:%d %B %Y}), so we've re-sent its results link to "
+            f"{masked} — check that inbox (and junk). This uses none of your allowance.")
+    if self_check_quota(user)["exhausted"]:
+        return _refuse("daily_limit")
     token = core.new_token()
     row = m.SelfCheck(user_id=user.id, email_hmac=ehash, email_enc=exec_crypto.encrypt(address),
                       status="pending", token_hmac=core.token_hash(token, "selfcheck"),
@@ -936,17 +958,12 @@ def request_self_check(user, address) -> tuple:
     if not ok:
         db.session.delete(row)
         db.session.commit()
-        return False, "The confirmation e-mail could not be sent. Try again later."
+        return _refuse("send_failed")
     audit("selfcheck_requested", "user", f"user:{user.id}", None, "ok")
     db.session.commit()
-    return True, (f"We've e-mailed a link to {address}. Nothing is checked until it's opened "
-                  "there and \"Run the check\" is pressed.")
-
-
-def _quota_message(q) -> str:
-    per = "day" if q["days"] == 1 else f"{q['days']} days"
-    nxt = f" Next: {q['next']:%d %B %Y %H:%M} UTC." if q.get("next") else ""
-    return f"Your plan allows {q['limit']} email check(s) per {per}.{nxt}"
+    return True, "link_sent", (f"Link sent to {masked} — check that inbox (and junk). "
+                               "Nothing is checked until it's opened there and \"Run the "
+                               "check\" is pressed.")
 
 
 def self_check_for_token(token):

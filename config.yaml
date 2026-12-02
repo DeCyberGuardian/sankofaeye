@@ -164,7 +164,8 @@ beta_daily_ai_query_limit: 5      # Aegis-INT AI queries per account per UTC day
 #           api, monitoring, exec_email_check, name_watch, siem_export
 # Optional per plan: api_rate_per_hour, monitoring_interval_days (default 7).
 # email_checks_per_period / email_check_period_days: own-address e-mail checks that
-# actually run, per rolling period (requires email_check_enabled).
+# actually run per period of UTC days (1 = per day, resets 00:00 UTC). Each
+# address can be checked once every 7 days on every plan (requires email_check_enabled).
 plans:
   free:
     name: "Free"
@@ -172,7 +173,7 @@ plans:
     daily_scan_limit: 3
     api_rate_per_hour: 10
     email_checks_per_period: 1
-    email_check_period_days: 7
+    email_check_period_days: 1
     features: [domain_scan, pdf_report]
   basic:
     name: "Basic"

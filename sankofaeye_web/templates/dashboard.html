@@ -61,9 +61,18 @@
     <strong>Run the check</strong> is pressed. Results stay behind that private link and are
     deleted after 30 days.</p>
   {% if ep.quota.limit is not none %}
-  <p style="font-size:12px;color:var(--muted);">Your plan: {{ ep.quota.limit }} check(s) per
-    {{ 'day' if ep.quota.days == 1 else ep.quota.days ~ ' days' }} ({{ ep.quota.used }} used).
-    The same address can be checked once every 7 days.</p>
+  <p class="email-check-quota" style="font-size:12px;color:var(--muted);">Your plan:
+    {{ ep.quota.limit }} check(s) per {{ 'day' if ep.quota.days == 1 else ep.quota.days ~ ' days' }}
+    ({{ ep.quota.used }} used {{ 'today' if ep.quota.days == 1 else 'this period' }}).
+    Each address can be checked once every 7 days.</p>
+  {% endif %}
+  {% if ep.outcome and not (ep.outcome.code == 'daily_limit' and ep.quota.exhausted) %}
+  <div class="alert {{ 'alert-success' if ep.outcome.ok else 'alert-error' }} email-check-outcome"
+       role="status" data-code="{{ ep.outcome.code }}">{{ ep.outcome.message }}</div>
+  {% endif %}
+  {% if ep.quota.exhausted %}
+  <div class="alert alert-warning email-check-limit">You've used today's check(s). More
+    available tomorrow (00:00 UTC). <a href="{{ url_for('scan.pricing') }}">Compare plans</a></div>
   {% endif %}
   <form method="POST" action="{{ url_for('email_check.request_check') }}"
         style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">
@@ -73,7 +82,7 @@
       <input type="email" name="address" value="{{ ep.prefill }}" required style="font-size:15px;">
     </div>
     <button type="submit" class="btn btn-primary" style="padding:10px 24px;"
-            {% if ep.quota.limit is not none and ep.quota.used >= ep.quota.limit %}disabled{% endif %}>
+            {% if ep.quota.exhausted %}disabled{% endif %}>
       E-mail me the check link</button>
   </form>
   {% if ep.latest %}

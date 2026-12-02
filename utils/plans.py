@@ -43,7 +43,7 @@ _ENT = _PRO + ["exec_email_check", "name_watch", "siem_export"]
 DEFAULT_PLANS = {
     "free":         {"name": "Free", "price_text": "", "daily_scan_limit": 3,
                      "features": _FREE, "api_rate_per_hour": 10,
-                     "email_checks_per_period": 1, "email_check_period_days": 7},
+                     "email_checks_per_period": 1, "email_check_period_days": 1},
     "basic":        {"name": "Basic", "price_text": "", "daily_scan_limit": 10,
                      "features": _BASIC, "api_rate_per_hour": 60,
                      "email_checks_per_period": 3, "email_check_period_days": 1},

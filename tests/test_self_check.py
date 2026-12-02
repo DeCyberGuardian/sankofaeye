@@ -43,9 +43,32 @@ def _real_plan_for(user):
     return row.plan
 
 
+def _tab_form(client):
+    """(action, hidden fields, html) of the Email check form as rendered on the tab."""
+    html = client.get("/dashboard?tab=email").get_data(as_text=True)
+    mt = re.search(r'<form method="POST" action="([^"]*/email-check)"[^>]*>(.*?)</form>', html, re.S)
+    assert mt, "no Email check form on the tab"
+    fields = dict(re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', mt.group(2)))
+    return mt.group(1), fields, html
+
+
 def _request(client, address=USER):
-    return client.post("/email-check", data={"csrf_token": _ec_csrf(client), "address": address},
-                       follow_redirects=True)
+    """Submit the REAL form from the rendered tab (its own action + CSRF field)."""
+    action, fields, _html = _tab_form(client)
+    return client.post(action, data={**fields, "address": address}, follow_redirects=True)
+
+
+def _norm(html):
+    """Page text as a user reads it: entities unescaped, whitespace collapsed."""
+    import html as _h
+    return re.sub(r"\s+", " ", _h.unescape(html))
+
+
+def _outcome(resp):
+    """(code, message) shown inside the tab after a click."""
+    mt = re.search(r'class="alert [^"]*email-check-outcome"[^>]*data-code="([^"]+)">(.*?)</div>',
+                   resp.get_data(as_text=True), re.S)
+    return (mt.group(1), _norm(mt.group(2)).strip()) if mt else (None, None)
 
 
 def _ec_csrf(c, token="ec-tok"):
@@ -80,7 +103,8 @@ def test_dashboard_tab_prefilled_and_nav(m, make_user, client_for, cfg):
     assert "email-check-card" in tab and f'name="address" value="{USER}"' in tab
     assert "New Passive Exposure Scan" not in tab
     assert 'href="/email-check/privacy"' in tab
-    assert re.search(r"1 check\(s\) per\s+7 days", tab)               # free plan
+    assert re.search(r"Your plan:\s+1 check\(s\) per day\s+\(0 used today\)\.\s+"
+                     r"Each address can be checked once every 7 days\.", tab)   # free plan
 
 
 def test_switch_is_independent(app, monkeypatch):
@@ -149,21 +173,22 @@ def test_max_5_pending_links_per_user(m, outbox, make_user, client_for, cfg, sou
     for i in range(5):
         _request(c, f"addr{i}@org.test")
     r = _request(c, "addr5@org.test")
-    assert b"5 unused links waiting" in r.data and not _links(outbox, "addr5@org.test")
+    assert _outcome(r)[0] == "pending_cap" and "5 unused links pending" in _outcome(r)[1]
+    assert not _links(outbox, "addr5@org.test")
 
 
 def test_max_3_links_to_same_address_per_day(m, outbox, make_user, client_for, cfg, sources):
     for i in range(3):
         _request(client_for(make_user(f"u{i}@org.test")), OTHER)
     r = _request(client_for(make_user("u9@org.test")), OTHER)
-    assert b"Too many links have been sent to that address today" in r.data
+    assert _outcome(r) == ("address_daily_cap", svc.REFUSALS["address_daily_cap"])
     assert len(_links(outbox, OTHER)) == 3
 
 
 # ── plan limits (counted when a check runs) ───────────────────
 
-def test_free_plan_one_run_per_7_days_counted_on_run(m, outbox, make_user, client_for, cfg,
-                                                    sources):
+def test_free_plan_one_run_per_day_counted_on_run(m, outbox, make_user, client_for, cfg,
+                                                   sources):
     u = make_user(USER)
     c = client_for(u)
     _request(c, "a@org.test")
@@ -173,8 +198,13 @@ def test_free_plan_one_run_per_7_days_counted_on_run(m, outbox, make_user, clien
     r = _post(client_for, _link(outbox, "b@org.test"))               # run → over the limit
     assert "plan limit" in r.get_data(as_text=True)
     assert sources["calls"].count(exec_sources.HR_URL) == 1
-    r = _request(c, "c@org.test")
-    assert b"1 email check(s) per 7 days" in r.data and not _links(outbox, "c@org.test")
+    q = svc.self_check_quota(u)
+    assert q["exhausted"] and q["next"].hour == 0 and q["next"].minute == 0   # 00:00 UTC
+    tab = _norm(c.get("/dashboard?tab=email").get_data(as_text=True))
+    assert "You've used today's check(s). More available tomorrow (00:00 UTC)." in tab
+    assert 'href="/pricing">Compare plans</a>' in tab
+    assert re.search(r'<button type="submit" class="btn btn-primary"[^>]*disabled', tab)
+    assert re.search(r"1 check\(s\) per day\s+\(1 used today\)", tab)
 
 
 def test_basic_plan_three_per_day(m, outbox, make_user, client_for, cfg, sources, set_plan):
@@ -183,10 +213,11 @@ def test_basic_plan_three_per_day(m, outbox, make_user, client_for, cfg, sources
     for i in range(3):
         _request(c, f"x{i}@org.test")
         _post(client_for, _link(outbox, f"x{i}@org.test"))
-    assert svc.self_check_quota(u) == {"limit": 3, "days": 1, "used": 3,
-                                       "next": svc.self_check_quota(u)["next"]}
+    q = svc.self_check_quota(u)
+    assert (q["limit"], q["days"], q["used"], q["exhausted"]) == (3, 1, 3, True)
     r = _request(c, "x3@org.test")
-    assert b"3 email check(s) per day" in r.data
+    assert "You've used today's check(s)" in _norm(r.get_data(as_text=True))
+    assert not _links(outbox, "x3@org.test")
 
 
 def test_same_address_once_per_7_days_points_to_existing(m, outbox, make_user, client_for, cfg,
@@ -196,7 +227,9 @@ def test_same_address_once_per_7_days_points_to_existing(m, outbox, make_user, c
     _post(client_for, _link(outbox, OTHER))
     calls = len(sources["calls"])
     r = _request(client_for(make_user("second@org.test")), OTHER)
-    assert b"was checked on" in r.data and b"e-mailed the link to those results" in r.data
+    code, msg = _outcome(r)
+    assert code == "results_resent" and "checked in the last 7 days" in msg
+    assert "re-sent its results link to s***e@o***.test" in msg and "none of your allowance" in msg
     resent = [x for x in outbox.msgs if x["To"] == OTHER][-1]
     assert "existing results" in text(resent)
     tok = LINK_RE.search(text(resent)).group(1)
@@ -326,3 +359,69 @@ def test_not_checked_wording_is_neutral_on_both_pages(m, outbox, make_user, clie
         assert "executive checks" not in html
         assert ">Not assessed<" in html                              # nothing ran → never Low
     assert not sources["calls"]
+
+
+
+# ── every click ends with a visible message in the tab (real form) ──
+
+def test_each_outcome_is_shown_in_the_tab_and_logged(m, outbox, make_user, client_for, cfg,
+                                                    sources, capfd, monkeypatch, set_plan):
+    u = set_plan(make_user(USER), "professional")
+    c = client_for(u)
+    # link sent
+    code, msg = _outcome(_request(c, OTHER))
+    assert code == "link_sent"
+    assert msg.startswith("Link sent to s***e@o***.test — check that inbox (and junk).")
+    # invalid address
+    assert _outcome(_request(c, "not-an-address"))[0] == "invalid_address"
+    # send failed
+    outbox.fail = "SMTP error"
+    assert _outcome(_request(c, "r@org.test"))[0] == "send_failed"
+    outbox.fail = None
+    # address checked in the last 7 days → results link re-sent
+    _post(client_for, _link(outbox, OTHER))
+    assert _outcome(_request(c, OTHER))[0] == "results_resent"        # 2nd link today
+    assert _outcome(_request(c, OTHER))[0] == "results_resent"        # 3rd link today
+    assert _outcome(_request(c, OTHER))[0] == "address_daily_cap"     # 4th: refused
+    # 5 unused links pending
+    for i in range(5):
+        assert _outcome(_request(c, f"p{i}@org.test"))[0] == "link_sent"
+    assert _outcome(_request(c, "p5@org.test"))[0] == "pending_cap"
+    # email not configured
+    monkeypatch.delenv("SMTP_HOST")
+    code, msg = _outcome(_request(c, "q@org.test"))
+    assert code == "not_configured" and "email is not configured" in msg
+    monkeypatch.setenv("SMTP_HOST", "smtp.test.invalid")
+    err = capfd.readouterr().err
+    for code in ("invalid_address", "address_daily_cap", "pending_cap", "not_configured",
+                 "send_failed"):
+        assert f"[email-check] refused: {code}" in err, code
+    for addr in (USER, OTHER, "p5@org.test", "q@org.test", "r@org.test"):
+        assert addr not in err
+    # the message is shown once (not again on the next visit)
+    assert _outcome(c.get("/dashboard?tab=email")) == (None, None)
+
+
+def test_daily_limit_refusal_shown_when_posting_anyway(m, outbox, make_user, client_for, cfg,
+                                                       sources, capfd):
+    u = make_user(USER)                                              # free: 1 per day
+    c = client_for(u)
+    action, fields, _ = _tab_form(c)
+    _request(c, "a@org.test")
+    _post(client_for, _link(outbox, "a@org.test"))
+    r = c.post(action, data={**fields, "address": "b@org.test"}, follow_redirects=True)
+    html = _norm(r.get_data(as_text=True))
+    assert "You've used today's check(s). More available tomorrow (00:00 UTC)." in html
+    assert not _links(outbox, "b@org.test")
+    assert "[email-check] refused: daily_limit" in capfd.readouterr().err
+
+
+def test_admins_are_never_limited(m, outbox, make_user, client_for, cfg, sources):
+    admin = make_user("admin@test.local")
+    c = client_for(admin)
+    for i in range(3):
+        assert _outcome(_request(c, f"a{i}@org.test"))[0] == "link_sent"
+        _post(client_for, _link(outbox, f"a{i}@org.test"))
+    tab = c.get("/dashboard?tab=email").get_data(as_text=True)
+    assert "You've used today's check(s)" not in tab and "Your plan:" not in tab
+    assert not re.search(r'<button type="submit" class="btn btn-primary"[^>]*disabled', tab)
