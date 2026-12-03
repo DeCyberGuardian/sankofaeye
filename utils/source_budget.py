@@ -11,7 +11,7 @@ below `scheduled_max_fraction` of the budget (default 0.5), so at least that
 share stays free for manual scans.
 
 Usage is counted in a small SQLite file shared by the web app, the scheduler and
-the CLI (env SOURCE_BUDGET_DB; default instance/source_budget.db). A source is
+the CLI (env SOURCE_BUDGET_DB; default DATA_DIR/source_budget.db, else instance/source_budget.db). A source is
 counted when the scan decides to call it, atomically (BEGIN IMMEDIATE).
 """
 
@@ -34,9 +34,8 @@ def _db_path() -> str:
     p = (os.getenv("SOURCE_BUDGET_DB") or "").strip()
     if p:
         return p
-    d = os.path.join(_BASE, "instance")
-    os.makedirs(d, exist_ok=True)
-    return os.path.join(d, "source_budget.db")
+    from utils.paths import data_path            # DATA_DIR/source_budget.db when set
+    return data_path("budget")
 
 
 def settings() -> dict:

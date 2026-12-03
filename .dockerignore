@@ -1,0 +1,18 @@
+# Never bake secrets or local data into the image
+.env
+.env.*
+!.env.example
+venv/
+**/__pycache__/
+*.pyc
+.git/
+.pytest_cache/
+instance/
+sankofaeye_web/instance/
+output/
+logs/
+sankofaeye_web/logs/
+reports/*.pdf
+*.db
+*.sqlite
+.DS_Store

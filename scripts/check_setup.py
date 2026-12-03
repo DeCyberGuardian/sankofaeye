@@ -110,6 +110,29 @@ def check_plans() -> None:
              "use only: " + ", ".join(plans.FEATURES))
 
 
+def check_deploy() -> None:
+    """Registration mode and deployment settings (never the invite code or secret)."""
+    from utils.billing_flag import beta_invite_code
+    from utils import deploy
+    line("OK", "Registration", "invite-only (BETA_INVITE_CODE set)" if beta_invite_code()
+         else "open to anyone (BETA_INVITE_CODE not set)")
+    probs = deploy.production_problems()
+    line("FAILED" if probs else "OK", "APP_ENV",
+         ("production" if deploy.is_production() else "development")
+         + (": " + "; ".join(probs) if probs else ""),
+         "set SECRET_KEY (>= 32 characters) and unset FLASK_DEBUG")
+    try:
+        n = deploy.trusted_proxy_count()
+        line("OK", "TRUSTED_PROXY_COUNT",
+             f"{n} ({'X-Forwarded-For ignored' if n == 0 else 'behind a proxy'})")
+    except ValueError as e:
+        line("FAILED", "TRUSTED_PROXY_COUNT", str(e))
+    try:
+        line("OK", "Secure cookies", "on" if deploy.cookie_secure() else "off")
+    except ValueError as e:
+        line("FAILED", "COOKIE_SECURE", str(e))
+
+
 def check_exec_sources() -> None:
     """Executive-check sources (config only; never values)."""
     from utils.billing_flag import exec_check_settings, email_check_enabled, exec_exposure_enabled
@@ -290,6 +313,7 @@ def main(argv=None) -> int:
     print("SankofaEye setup check — values are never printed\n")
     check_env()
     check_plans()
+    check_deploy()
     check_exec_sources()
     check_subfinder()
     check_harvester()

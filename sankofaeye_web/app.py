@@ -26,19 +26,42 @@ BASE_DIR  = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB_DIR   = os.path.dirname(os.path.abspath(__file__))   # sankofaeye_web/
 sys.path.insert(0, BASE_DIR)
 
-# Pin the SQLite DB to an absolute path anchored to this file's location so the
-# same database is used no matter which directory the app is launched from.
-# (CWD-relative "sqlite:///sankofaeye.db" previously created duplicate empty DBs.)
-_INSTANCE_DIR = os.path.join(WEB_DIR, "instance")
-os.makedirs(_INSTANCE_DIR, exist_ok=True)
-_DEFAULT_DB_URI = "sqlite:///" + os.path.join(_INSTANCE_DIR, "sankofaeye.db")
+# Data locations (env DATA_DIR; default = the historical paths). The SQLite DB is an
+# absolute path so the same database is used whatever directory the app starts in.
+from utils.paths import data_path as _data_path
+from utils import deploy as _deploy
+_DEFAULT_DB_URI = "sqlite:///" + _data_path("db")
 
 app = Flask(__name__)
-app.config["SECRET_KEY"]             = os.getenv("FLASK_SECRET_KEY", os.urandom(32).hex())
+
+# Production guard: refuse to start without a real secret key or with debug on.
+_problems = _deploy.production_problems(app.debug)
+if _problems:
+    raise RuntimeError("Refusing to start with APP_ENV=production: " + "; ".join(_problems)
+                       + ". See docs/DEPLOY.md.")
+app.config["SECRET_KEY"]             = _deploy.secret_key() or os.urandom(32).hex()
 app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv("DATABASE_URL", _DEFAULT_DB_URI)
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-app.config["SCAN_OUTPUT_DIR"]         = os.path.join(BASE_DIR, "output")
+app.config["SCAN_OUTPUT_DIR"]         = _data_path("output")
 app.config["MAX_FREE_SCANS_PER_MONTH"] = 1
+
+# Behind a proxy (cloudflared / Caddy): trust exactly TRUSTED_PROXY_COUNT hops of
+# X-Forwarded-For / -Proto. 0 (default) = no proxy: those headers are ignored, so
+# request.remote_addr (audit IP, lockouts) can't be spoofed.
+app.config["TRUSTED_PROXY_COUNT"] = _deploy.trusted_proxy_count()
+if app.config["TRUSTED_PROXY_COUNT"]:
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    _n = app.config["TRUSTED_PROXY_COUNT"]
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=_n, x_proto=_n)
+
+# Cookies: COOKIE_SECURE=auto|true|false (auto = Secure when PUBLIC_BASE_URL is https).
+_secure = _deploy.cookie_secure()
+app.config.update(
+    SESSION_COOKIE_SECURE=_secure, REMEMBER_COOKIE_SECURE=_secure,
+    SESSION_COOKIE_HTTPONLY=True, REMEMBER_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax", REMEMBER_COOKIE_SAMESITE="Lax",
+    PREFERRED_URL_SCHEME="https" if _secure else "http",
+)
 
 # ── Beta / billing flag (config.yaml + env override; see utils/billing_flag.py) ─
 from utils import billing_flag as _bf
@@ -381,5 +404,24 @@ if app.config["EXEC_EXPOSURE_ENABLED"]:
         print(f"[exec] resume on start skipped: {type(_e).__name__}", file=sys.stderr)
 
 
+@app.route("/healthz")
+def healthz():
+    """Liveness + DB check for Docker / uptime monitors. No login; no versions, paths
+    or settings in the response."""
+    from sqlalchemy import text as _text
+    try:
+        db.session.execute(_text("SELECT 1"))
+        ok = True
+    except Exception:
+        db.session.rollback()
+        ok = False
+    resp = jsonify({"status": "ok" if ok else "error", "db": "ok" if ok else "error"})
+    resp.status_code = 200 if ok else 503
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 if __name__ == "__main__":
-    app.run(debug=True, host="0.0.0.0", port=5000)
+    # Local development only (production: gunicorn -c gunicorn.conf.py, docs/DEPLOY.md).
+    # Debug only outside production; bound to this machine, never 0.0.0.0.
+    app.run(debug=not _deploy.is_production(), host="127.0.0.1", port=5000)

@@ -21,6 +21,9 @@ class SankofaLogger:
     }
 
     def __init__(self, name: str, log_dir: str = "logs", level: str = "INFO"):
+        from utils.paths import data_dir, data_path
+        if data_dir() and not os.path.isabs(log_dir):
+            log_dir = data_path("logs")          # DATA_DIR/logs on a persistent disk
         os.makedirs(log_dir, exist_ok=True)
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         log_file = os.path.join(log_dir, f"sankofaeye_{timestamp}.log")

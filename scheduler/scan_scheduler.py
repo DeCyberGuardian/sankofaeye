@@ -32,12 +32,14 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, BASE_DIR)
 sys.path.insert(0, os.path.join(BASE_DIR, "sankofaeye_web"))
 
+from utils.paths import data_path as _data_path
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
     handlers=[
         logging.StreamHandler(),
-        logging.FileHandler(os.path.join(BASE_DIR, "logs", "scheduler.log")),
+        logging.FileHandler(os.path.join(_data_path("logs"), "scheduler.log")),
     ]
 )
 log = logging.getLogger("scheduler")
@@ -236,7 +238,7 @@ def run_all_scheduled(app_instance):
 
                 log.info(f"[Scheduler] Running scheduled scan: {domain} ({user.plan})")
 
-                output_dir = os.path.join(BASE_DIR, "output",
+                output_dir = os.path.join(_data_path("output"),
                                           f"scheduled_{user.id}_{domain}")
                 os.makedirs(output_dir, exist_ok=True)
 
@@ -332,6 +334,16 @@ if __name__ == "__main__":
 
     # Import Flask app for DB context
     sys.path.insert(0, os.path.join(BASE_DIR, "sankofaeye_web"))
+    from background import acquire_lock
+
+    # Same lock as the app's in-process jobs (sankofaeye_web/background.py): never both.
+    _lock = acquire_lock()
+    if _lock is None:
+        log.error("[Scheduler] Background jobs are already running (the web app or another "
+                  "scheduler holds the lock). Not starting a second copy.")
+        sys.exit(1)
+
+    os.environ["RUN_BACKGROUND_JOBS"] = "0"     # this process runs the loop itself
     from app import app
 
     # Run once immediately, then every hour; maintenance jobs (daily) when due
